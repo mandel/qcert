@@ -397,7 +397,7 @@ Section UPropag.
       revert H.
       generalize (mult s a) as ns.
       intros.
-      rewrite Max.max_idempotent.
+      rewrite Nat.max_idempotent.
       lia.
   Qed.
 

@@ -22,7 +22,6 @@ Require Import Setoid.
 Require Import EquivDec.
 Require Import Program.
 Require Import Arith.
-Require Import NPeano.
 Require Import Lia.
 Require Import List.
 Require Import Utils.

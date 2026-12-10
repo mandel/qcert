@@ -26,8 +26,8 @@ Section ForeignEJsonRuntime.
         {fejson:foreign_ejson foreign_ejson_model}
   : Type
     := mk_foreign_ejson_runtime {
-           foreign_ejson_runtime_op_dec :> EqDec foreign_ejson_runtime_op eq
-           ; foreign_ejson_runtime_op_tostring :> ToString foreign_ejson_runtime_op
+           #[global] foreign_ejson_runtime_op_dec :: EqDec foreign_ejson_runtime_op eq
+           ; #[global] foreign_ejson_runtime_op_tostring :: ToString foreign_ejson_runtime_op
            ; foreign_ejson_runtime_op_interp 
                (f:foreign_ejson_runtime_op)
                (dl:list (@ejson foreign_ejson_model)) : option (@ejson foreign_ejson_model)

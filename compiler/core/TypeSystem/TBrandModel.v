@@ -124,8 +124,8 @@ Section TBrandModel.
   Class brand_model :=
     mkBrand_model {
         (* note that brand_context_brand_model can have duplicates in the domain *)
-        brand_model_relation :> brand_relation;
-        brand_model_context :> brand_context;
+        #[global] brand_model_relation :: brand_relation;
+        #[global] brand_model_context :: brand_context;
         brand_model_domain_b :
          holds (brand_model_domain_dec);
             

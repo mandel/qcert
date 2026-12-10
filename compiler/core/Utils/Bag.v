@@ -15,8 +15,6 @@
 (** This module provides support for bags (or multisets). *)
 
 Require Import Arith.
-Require Import Min.
-Require Import Max.
 Require Import ZArith.
 Require Import Lia.
 Require Import Permutation.

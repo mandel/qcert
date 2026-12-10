@@ -1210,7 +1210,7 @@ Section cNRAEnv.
       rewrite app_nil_r in *.
       rewrite lift_map_remove1 in *; simpl.
       rewrite (IHae1 env a); unfold nra_context_data; simpl.
-      generalize (h ⊢ (nra_of_nraenv_core ae1) @ₐ(drec
+      generalize (h ⊢ (nra_of_nraenv_core ae1) @ₐ (drec
             (("PBIND", env)
              :: ("PDATA", a) :: nil)) ⊣ constant_env); intros.
       destruct o; try reflexivity; simpl.
@@ -1319,7 +1319,7 @@ Section cNRAEnv.
       rewrite app_nil_r in *.
       rewrite lift_map_remove1 in *; simpl.
       rewrite (IHae1 env a); unfold nra_context_data; simpl.
-      generalize (h ⊢ (nra_of_nraenv_core ae1) @ₐ(drec
+      generalize (h ⊢ (nra_of_nraenv_core ae1) @ₐ (drec
             (("PBIND", env)
              :: ("PDATA", a) :: nil)) ⊣ constant_env); intros.
       destruct o; try reflexivity; simpl.
@@ -1378,7 +1378,7 @@ Section cNRAEnv.
     - Case "cNRAEnvDefault"%string.
       rewrite IHae1; rewrite IHae2; reflexivity.
     - Case "cNRAEnvEither"%string.
-      destruct x; simpl; trivial; [rewrite IHae1|rewrite IHae2]; reflexivity.
+      destruct x; simpl; trivial; solve [rewrite IHae1; reflexivity | rewrite IHae2; reflexivity].
     - Case "cNRAEnvEitherConcat"%string.
       rewrite IHae2. generalize ((h ⊢ (nra_of_nraenv_core ae2) @ₐ (nra_context_data env x) ⊣ constant_env)); intros.
       destruct o; try reflexivity; simpl;

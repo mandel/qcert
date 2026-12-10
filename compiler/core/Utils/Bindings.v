@@ -40,9 +40,9 @@ Require Import StringAdd.
 Section Bindings.
 
   Class ODT {K:Type}
-    := mkODT { ODT_eqdec:>EqDec K eq;
+    := mkODT { #[global] ODT_eqdec ::EqDec K eq;
                ODT_lt:K -> K -> Prop;
-               ODT_lt_strorder:>StrictOrder ODT_lt;
+               #[global] ODT_lt_strorder ::StrictOrder ODT_lt;
                ODT_lt_dec: forall (a b:K), {ODT_lt a b} + {~ODT_lt a b};
                ODT_compare:K -> K -> comparison;
                ODT_compare_spec: forall x y : K,

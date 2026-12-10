@@ -16,7 +16,6 @@
 natural number. *)
 
 Require Import Arith.
-Require Import NPeano.
 Require Import Bindings.
 
 Section BindingsNat.

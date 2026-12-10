@@ -28,7 +28,6 @@ Require Import EquivDec.
 Require Import Equivalence.
 Require Import Peano_dec.
 Require Import ZArith.
-Require Import Zdigits.
 Require Import Znat.
 Require Import Recdef.
 Require Import Compare_dec.

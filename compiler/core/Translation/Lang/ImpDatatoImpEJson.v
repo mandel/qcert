@@ -496,7 +496,7 @@ Section ImpDatatoImpEJson.
           unfold lift, olift;
           case_eq
             (lift_map (fun x : option imp_data_model => x)
-                      (map (fun x : imp_data_expr => imp_data_expr_eval h σ x) el)); intros;
+                      (map (imp_data_expr_eval h σ) el)); intros;
           unfold imp_data_model, ImpEval.imp_expr, imp_data_expr, imp_data_model, foreign_runtime_data in *;
           rewrite H0; reflexivity].
       (* just one param *)
@@ -663,7 +663,7 @@ Section ImpDatatoImpEJson.
           unfold lift, olift;
           case_eq
             (lift_map (fun x : option imp_data_model => x)
-                      (map (fun x : imp_data_expr => imp_data_expr_eval h σ x) el)); intros;
+                      (map (imp_data_expr_eval h σ) el)); intros;
           unfold imp_data_model, ImpEval.imp_expr, imp_data_expr, imp_data_model, foreign_runtime_data in *;
           rewrite H0; reflexivity].
       (* just two param *)

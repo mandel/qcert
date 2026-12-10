@@ -20,7 +20,6 @@ Require Import Ascii.
 Require Import List.
 Require Import String.
 Require Import Arith.
-Require Import Min.
 Require Import Equivalence.
 Require Import EquivDec.
 Require Import Compare_dec.
@@ -381,8 +380,6 @@ Section Prefix.
     induction l; simpl; destruct s; destruct n; simpl; trivial.
     - f_equal.
       apply IHl.
-    - rewrite IHl; simpl; trivial.
-    - rewrite IHl. simpl; trivial.
   Qed.
 
   Lemma substring_all l :
@@ -401,8 +398,6 @@ Section Prefix.
       f_equal.
       f_equal.
       lia.
-    - rewrite IHl.
-      match_case.
   Qed.
 
   Lemma substring_le_prefix s n m l :

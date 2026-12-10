@@ -173,7 +173,6 @@ Section TLambdaNRA.
         apply some_lift in edd1.
         destruct edd1 as [dd11 ? tdd11]; subst.
         rewrite e.
-        rewrite lnra_lambda_eval_lambda_eq.
         assert (bt1:bindings_type (rec_sort (env ++ [(s, a)])) (rec_sort (Γ ++ [(s, τ₀)])) ).
         {
           apply bindings_type_sort.
@@ -207,8 +206,6 @@ Section TLambdaNRA.
           constructor; simpl; intuition. 
         }
         destruct (IHe1 _ _ _ bt1 H1) as [dd3 [edd3 tdd3]].
-        rewrite (omap_product_ext _  (fun d => lambda_nra_eval brand_relation_brands cenv (rec_sort (env ++ [(s, d)])) e1));
-          [ | intros; apply lnra_lambda_eval_lambda_eq ].
         dtype_inverter.
         apply Col_inv in tdd1.
         apply Col_inv in tdd3.
@@ -297,7 +294,6 @@ Section TLambdaNRA.
         apply some_lift in edd1.
         destruct edd1 as [dd11 dd11e dd11t]; subst.
         rewrite dd11e.
-        rewrite lnra_lambda_eval_lambda_eq.
         assert (bt1:bindings_type (rec_sort (env ++ [(s, a)])) (rec_sort (Γ ++ [(s, τ0)])) ).
         {
           apply bindings_type_sort.

@@ -22,8 +22,8 @@ Section ForeignReduceOps.
   : Type
     := mk_foreign_reduce_op {
            foreign_reduce_op_type : Set
-           ; foreign_reduce_op_dec :> EqDec foreign_reduce_op_type eq
-           ; foreign_reduce_op_tostring :> ToString foreign_reduce_op_type
+           ; #[global] foreign_reduce_op_dec :: EqDec foreign_reduce_op_type eq
+           ; #[global] foreign_reduce_op_tostring :: ToString foreign_reduce_op_type
            ; foreign_reduce_op_interp 
                (br:brand_relation_t)
                (op:foreign_reduce_op_type)

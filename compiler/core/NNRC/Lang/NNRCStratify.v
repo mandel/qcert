@@ -1283,7 +1283,6 @@ Section Stratify.
       unfold nnrc_eval in *.
       destruct a; simpl in *.
       match_case; intros ? eqq; simpl.
-      rewrite IHsdefs; trivial.
     Qed.
 
     Lemma eval_substs_app h cenv (sdefs1 sdefs2:list (var*nnrc)) (env:bindings) :
