@@ -26,8 +26,8 @@ Section ForeignOperators.
     := mk_foreign_operators {
            (* Unary operators *)
            foreign_operators_unary : Set
-           ; foreign_operators_unary_dec :> EqDec foreign_operators_unary eq
-           ; foreign_operators_unary_tostring :> ToString foreign_operators_unary
+           ; #[global] foreign_operators_unary_dec :: EqDec foreign_operators_unary eq
+           ; #[global] foreign_operators_unary_tostring :: ToString foreign_operators_unary
            ; foreign_operators_unary_interp
                (br:brand_relation_t)
                (op:foreign_operators_unary)
@@ -40,8 +40,8 @@ Section ForeignOperators.
                data_normalized br o
            (* Binary operators *)
            ; foreign_operators_binary : Set
-           ; foreign_operators_binary_dec :> EqDec foreign_operators_binary eq
-           ; foreign_operators_binary_tostring :> ToString foreign_operators_binary
+           ; #[global] foreign_operators_binary_dec :: EqDec foreign_operators_binary eq
+           ; #[global] foreign_operators_binary_tostring :: ToString foreign_operators_binary
            ; foreign_operators_binary_interp
                (br:brand_relation_t)
                (op:foreign_operators_binary)

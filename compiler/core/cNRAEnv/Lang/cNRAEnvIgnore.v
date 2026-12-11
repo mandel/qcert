@@ -385,7 +385,7 @@ Section cNRAEnvIgnore.
       revert IHl.
       generalize (lift_filter
                     (fun x' : data =>
-                       match h ⊢ₑ e1 @ₑx' ⊣ c;env1 with
+                       match h ⊢ₑ e1 @ₑ x' ⊣ c;env1 with
                        | Some (dbool b) => Some b
                        | _ => None
                        end) l

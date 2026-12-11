@@ -319,7 +319,7 @@ Section TNRA.
                 data_type d (Rec Closed τ₁ pf1) ->
                 exists x : data,
                    brand_relation_brands ⊢ op1 @ₐ y  ⊣ c = Some x /\ data_type x (Coll (Rec Closed τ₂ pf2))) ->
-    exists x : list data, (omap_product (fun z =>  brand_relation_brands ⊢ op1@ₐ y ⊣ c) dl = Some x) /\ data_type (dcoll x) (Coll (Rec Closed τ₃ pf3)).
+    exists x : list data, (omap_product (fun z =>  brand_relation_brands ⊢ op1 @ₐ y ⊣ c) dl = Some x) /\ data_type (dcoll x) (Coll (Rec Closed τ₃ pf3)).
   Proof.
     intros Hcenv.
     intros; rewrite Forall_forall in *.
@@ -521,7 +521,7 @@ Section TNRA.
     intros HdT.
     generalize (typed_nra_yields_typed_data c d op dt_c HdT HOpT).
     intros.
-    destruct (brand_relation_brands ⊢ op@ₐd ⊣ c).
+    destruct (brand_relation_brands ⊢ op @ₐ d ⊣ c).
     assert (data_type d0 τout).
     - inversion H. inversion H0. inversion H1. trivial.
     - exists d0. trivial.
@@ -532,7 +532,7 @@ Section TNRA.
   Lemma typed_nra_total_eq_matches_eval {τc} {τin τout} (op:nra) (HOpT: op ▷ τin >=> τout ⊣ τc) c (d:data)
     (dt_c: bindings_type c τc)
         (pf: data_type d τin) :
-    (brand_relation_brands ⊢ op @ₐd ⊣ c) = Some (proj1_sig (typed_nra_total op HOpT c d dt_c pf)).
+    (brand_relation_brands ⊢ op @ₐ d ⊣ c) = Some (proj1_sig (typed_nra_total op HOpT c d dt_c pf)).
   Proof.
     unfold typed_nra_total.
     generalize (typed_nra_yields_typed_data c d op dt_c pf HOpT); intros.

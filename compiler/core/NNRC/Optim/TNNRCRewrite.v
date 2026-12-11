@@ -1218,8 +1218,7 @@ Section TNNRCRewrite.
     - econstructor; eauto 2.
       econstructor; eauto 2.
       + reflexivity.
-      + destruct (@in_dec string string_dec
-                        s sl); [| intuition]; [intuition | ].
+      + destruct (@in_dec string string_dec s sl); [intuition | ].
         simpl.
         econstructor; eauto.
     - intros.

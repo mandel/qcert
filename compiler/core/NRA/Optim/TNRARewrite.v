@@ -74,7 +74,7 @@ Section TNRARewrite.
     brand_relation_brands ⊢ (σ⟨ op2 ∧ op1 ⟩(op)) @ₐ x ⊣ c.
   Proof.
     intros ? ? ? Hcenv; intros; simpl.
-    assert (exists d, (brand_relation_brands ⊢ op@ₐx ⊣ c = Some d /\ (d ▹ (Coll τ))))
+    assert (exists d, (brand_relation_brands ⊢ op @ₐ x ⊣ c = Some d /\ (d ▹ (Coll τ))))
       by (apply (@typed_nra_yields_typed_data m τc τin); assumption).
     elim H3; clear H3; intros.
     elim H3; clear H3; intros.
@@ -94,7 +94,7 @@ Section TNRARewrite.
     rewrite Forall_forall in H6; simpl in H6.
     assert (data_type a τ)
       by intuition.
-    assert (exists d, (brand_relation_brands ⊢ op2@ₐa ⊣ c = Some d /\ (d ▹ Bool)))
+    assert (exists d, (brand_relation_brands ⊢ op2 @ₐ a ⊣ c = Some d /\ (d ▹ Bool)))
       by (apply (@typed_nra_yields_typed_data m τc τ); assumption).
     destruct H4 as [? [eqq dt]].
     rewrite eqq; clear eqq.
@@ -108,13 +108,13 @@ Section TNRARewrite.
           end) dl).
     - destruct x1.
       + simpl.
-        assert (exists d, (brand_relation_brands ⊢ op1@ₐa ⊣ c = Some d /\ (d ▹ Bool)))
+        assert (exists d, (brand_relation_brands ⊢ op1 @ₐ a ⊣ c = Some d /\ (d ▹ Bool)))
           by (apply (@typed_nra_yields_typed_data m τc τ); assumption).
         destruct H4 as [? [eqq dt]].
         rewrite eqq; clear eqq.
         dtype_inverter.
         reflexivity.
-      + assert (exists d, (brand_relation_brands ⊢ op1@ₐa ⊣ c = Some d /\ (d ▹ Bool)))
+      + assert (exists d, (brand_relation_brands ⊢ op1 @ₐ a ⊣ c = Some d /\ (d ▹ Bool)))
           by (apply (@typed_nra_yields_typed_data m τc τ); assumption).
         destruct H4 as [? [eqq dt]].
         rewrite eqq; clear eqq.
@@ -125,7 +125,7 @@ Section TNRARewrite.
       | Some (dbool b0) => Some b0
       | _ => None
       end) l); reflexivity.
-    - destruct (brand_relation_brands ⊢ op1@ₐa ⊣ c); try reflexivity.
+    - destruct (brand_relation_brands ⊢ op1 @ₐ a ⊣ c); try reflexivity.
       destruct d; reflexivity.
   Qed.      
 
@@ -234,7 +234,7 @@ Section TNRARewrite.
   Defined.
 
   Lemma typed_nra_total_bool_consistent {τc} {τ} c (op:τ ⇝ Bool ⊣ τc) (d: {x:data|(x ▹ τ)}) (Hcenv:bindings_type c τc) :
-    match (brand_relation_brands ⊢ `op@ₐ`d ⊣ c) with
+    match (brand_relation_brands ⊢ `op @ₐ `d ⊣ c) with
       | Some (dbool b) => Some b
       | _ => None
     end = Some (typed_nra_total_bool c op Hcenv d).
@@ -252,7 +252,7 @@ Section TNRARewrite.
   Qed.
 
   Lemma typed_nra_total_bool_consistent2 {τc} {τ} c (op:τ ⇝ Bool ⊣ τc) (x:data) (pf:(x ▹ τ)) (Hcenv:bindings_type c τc) :
-    match (brand_relation_brands ⊢ `op@ₐx ⊣ c) with
+    match (brand_relation_brands ⊢ `op @ₐ x ⊣ c) with
       | Some (dbool b) => Some b
       | _ => None
     end = Some (typed_nra_total_bool c op Hcenv (exist _ x pf)).
@@ -265,7 +265,7 @@ Section TNRARewrite.
     data_type d τ ->
     exists b' : bool,
       (fun x' : data =>
-         match brand_relation_brands ⊢ (`op)@ₐ x' ⊣ c with
+         match brand_relation_brands ⊢ (`op) @ₐ x' ⊣ c with
            | Some (dbool b) => Some b
            | _ => None
          end) d = Some b'.
@@ -389,9 +389,9 @@ Section TNRARewrite.
     unfold tnra_eq.
     intros ? ? x c ? Hcenv.
     rewrite H; rewrite H0; clear H H0 opl opr; simpl.
-    assert (exists d1, (brand_relation_brands ⊢ `op1@ₐx ⊣ c = Some d1 /\ (d1 ▹ (Coll τ))))
+    assert (exists d1, (brand_relation_brands ⊢ `op1 @ₐ x ⊣ c = Some d1 /\ (d1 ▹ (Coll τ))))
       by (apply (@typed_nra_yields_typed_data m τc τin); [assumption|assumption|apply (proj2_sig op1)]).
-    assert (exists d2, (brand_relation_brands ⊢ `op2@ₐx ⊣ c = Some d2 /\ (d2 ▹ (Coll τ))))
+    assert (exists d2, (brand_relation_brands ⊢ `op2 @ₐ x ⊣ c = Some d2 /\ (d2 ▹ (Coll τ))))
       by (apply (@typed_nra_yields_typed_data m τc τin); [assumption|assumption|apply (proj2_sig op2)]).
     elim H; elim H0; clear H H0; intros.
     elim H; elim H0; clear H H0; intros.

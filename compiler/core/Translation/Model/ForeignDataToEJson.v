@@ -30,7 +30,7 @@ Class foreign_to_ejson
       {fruntime:foreign_runtime}
   : Type
   := mk_foreign_to_ejson {
-         foreign_to_ejson_runtime :> foreign_ejson_runtime foreign_ejson_runtime_op
+         #[global] foreign_to_ejson_runtime :: foreign_ejson_runtime foreign_ejson_runtime_op
          ; foreign_to_ejson_to_data
              (j:foreign_ejson_model) : foreign_data_model
          ; foreign_to_ejson_from_data

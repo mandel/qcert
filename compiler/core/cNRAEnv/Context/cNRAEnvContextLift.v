@@ -23,7 +23,6 @@ Require Import EquivDec.
 Require Import Program.
 Require Import List.
 Require Import String.
-Require Import NPeano.
 Require Import Arith.
 Require Import Utils.
 Require Import DataRuntime.

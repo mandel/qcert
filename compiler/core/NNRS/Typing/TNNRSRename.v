@@ -17,7 +17,6 @@ Require Import Arith.
 Require Import EquivDec.
 Require Import Morphisms.
 Require Import Arith.
-Require Import Max.
 Require Import Bool.
 Require Import Peano_dec.
 Require Import EquivDec.

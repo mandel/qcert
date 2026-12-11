@@ -18,7 +18,7 @@ as strings). *)
 Require Import String.
 Require Import List.
 Require Import Permutation.
-Require Import Arith Min.
+Require Import Arith.
 Require Import EquivDec.
 Require Import Morphisms.
 Require Import Lia.

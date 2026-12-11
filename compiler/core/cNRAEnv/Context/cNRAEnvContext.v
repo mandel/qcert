@@ -24,7 +24,6 @@ Require Import Program.
 Require Import List.
 Require Import Permutation.
 Require Import String.
-Require Import NPeano.
 Require Import Arith.
 Require Import Bool.
 Require Import Utils.

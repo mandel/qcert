@@ -360,6 +360,9 @@ Section NNRCtoNNRCMR.
       simpl.
       case (equiv_dec output output);
         try congruence; intros.
+      destruct (@equiv_dec var (@eq var) (@eq_equivalence var) string_eqdec output output); try congruence.
+      simpl.
+      destruct (equiv_dec output output); [reflexivity | congruence].
     - specialize (H1 v); clear H0.
       simpl in *.
       dest_eqdec; try congruence.
@@ -410,8 +413,9 @@ Section NNRCtoNNRCMR.
       case (equiv_dec output output);
         try congruence; intros.
       simpl.
-      case (equiv_dec output output);
-        congruence.
+      destruct (@equiv_dec var (@eq var) (@eq_equivalence var) string_eqdec output output); try congruence.
+      simpl.
+      destruct (equiv_dec output output); [reflexivity | congruence].
   Qed.
 
   (* --------------------------------- *

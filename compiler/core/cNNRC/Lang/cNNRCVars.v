@@ -15,7 +15,6 @@
 Require Import String.
 Require Import List.
 Require Import Arith.
-Require Import Max.
 Require Import Peano_dec.
 Require Import EquivDec.
 Require Import Decidable.

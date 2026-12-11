@@ -109,7 +109,6 @@ Section TcNRAEnvtocNNRC.
       + econstructor. econstructor; qeauto.
         econstructor; qeauto.
         econstructor; qeauto.
-        eapply Forall_nil.
       + apply IHnraenv_core_type2; simpl; trivial; match_destr; elim_fresh e.
       + econstructor; qeauto.
         simpl; match_destr; elim_fresh e.

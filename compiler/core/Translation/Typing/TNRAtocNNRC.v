@@ -110,7 +110,6 @@ Section TNRAtocNNRC.
       + econstructor. econstructor; eauto.
         econstructor; eauto.
         econstructor; eauto.
-        eapply Forall_nil.
       + apply IHnra_type2; simpl; trivial; match_destr; elim_fresh e.
       + econstructor; eauto.
         simpl; match_destr; elim_fresh e.

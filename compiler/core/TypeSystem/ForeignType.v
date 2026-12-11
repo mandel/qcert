@@ -22,16 +22,16 @@ Section ForeignType.
            foreign_type_type : Set
 (* TODO: #35 is needed before we can generalize this
   ; foreign_type_equiv (a b : foreign_type_type) : Prop
-  ; foreign_type_equiv_equiv :> Equivalence foreign_type_equiv
+  ; #[global] foreign_type_equiv_equiv :: Equivalence foreign_type_equiv
  *) 
-           ; foreign_type_dec :> EqDec foreign_type_type eq
-           ; foreign_type_lattice :> Lattice foreign_type_type eq
+           ; #[global] foreign_type_dec :: EqDec foreign_type_type eq
+           ; #[global] foreign_type_lattice :: Lattice foreign_type_type eq
            ; foreign_type_sub (a b : foreign_type_type) : Prop
            ; foreign_type_sub_dec (a b : foreign_type_type) :
                { foreign_type_sub a b} + {~ foreign_type_sub a b}
-           ; foreign_type_sub_pre :> PreOrder foreign_type_sub
-           ; foreign_type_sub_part :> PartialOrder eq foreign_type_sub
-           ; foreign_type_olattice :> OLattice eq foreign_type_sub
+           ; #[global] foreign_type_sub_pre :: PreOrder foreign_type_sub
+           ; #[global] foreign_type_sub_part :: PartialOrder eq foreign_type_sub
+           ; #[global] foreign_type_olattice :: OLattice eq foreign_type_sub
       }.
   
 End ForeignType.

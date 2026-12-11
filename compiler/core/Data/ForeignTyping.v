@@ -23,7 +23,7 @@ Class foreign_typing
       {model:brand_model}
   : Type
   := mk_foreign_typing {
-          foreign_typing_data :> foreign_data_typing
-         ; foreign_typing_operators :> foreign_operators_typing
+          #[global] foreign_typing_data :: foreign_data_typing
+         ; #[global] foreign_typing_operators :: foreign_operators_typing
        }.
 

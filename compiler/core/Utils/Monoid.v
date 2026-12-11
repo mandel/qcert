@@ -56,8 +56,8 @@ Section Monoid.
         merge: A -> A -> A;
         z: A;
 
-        merge_morphism :> Proper (eqA ==> eqA ==> eqA) merge ;
-        z_morphism :> Proper (eqA) z;
+        #[global] merge_morphism :: Proper (eqA ==> eqA ==> eqA) merge ;
+        #[global] z_morphism :: Proper (eqA) z;
 
         merge_assoc: associative eqA merge;
         z_left: zero_left eqA merge z;
