@@ -29,8 +29,9 @@ depends: [
   "ocaml" {>= "4.09.1" & < "4.13"}
   "ocamlfind"
   "dune"
-  "coq" {>= "8.15.0" & < "8.17"}
-  "coq-jsast" {>= "3.0.0"}
+  "rocq-core" {>= "9.0.0" & < "9.1~"}
+  "rocq-stdlib" {>= "9.0.0"}
+  "rocq-jsast" {>= "3.0.0"}
   "menhir"
   "base64"
   "js_of_ocaml"
