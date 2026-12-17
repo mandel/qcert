@@ -22,4 +22,4 @@ Section WasmAsttoWasmBinary.
 
 End WasmAsttoWasmBinary.
 
-Extract Constant wasm_ast_to_wasm => "Wasm.Encode.encode".
+Extract Constant wasm_ast_to_wasm => "Wasm_ast.to_binary".

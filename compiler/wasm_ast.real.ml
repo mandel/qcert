@@ -20,3 +20,5 @@ let imp_ejson_to_wasm_ast fopmap (* fdatamap*)  hierarchy = function
   | _ -> failwith "Wasm_ast.imp_ejson_to_wasm_ast: single function expected"
 
 let eval module_ env = eval module_ main env
+
+let to_binary = Wasm.Encode.encode

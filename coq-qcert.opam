@@ -26,7 +26,7 @@ install: [
 ]
 remove: ["rm" "-R" "%{lib}%/coq/user-contrib/Qcert"]
 depends: [
-  "ocaml" {>= "4.09.1" & < "4.13"}
+  "ocaml" {>= "4.09.1" & < "5.0"}
   "ocamlfind"
   "dune"
   "rocq-core" {>= "9.0.0" & < "9.1~"}
@@ -37,9 +37,10 @@ depends: [
   "js_of_ocaml"
   "js_of_ocaml-ppx"
   "uri"
-  "wasm" {= "1.0.1"}
   "calendar"
   "coq-coq2html" {with-doc}
 ]
+# The WebAssembly backend: built into coq-qcert when installed.
+depopts: [ "coq-qcert-wasm" ]
 
 tags: [ "keyword:databases" "keyword:queries" "keyword:relational" "keyword:compiler" "date:2020-07-24" "logpath:Qcert" ]

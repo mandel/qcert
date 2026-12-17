@@ -1,0 +1,33 @@
+opam-version: "2.0"
+name: "coq-qcert-wasm"
+version: "3.0.0"
+synopsis: "The WebAssembly backend of Q*cert"
+description: """
+The WebAssembly backend of Q*cert, with its runtime, which is written in
+AssemblyScript and compiled with npm. When this package is installed,
+coq-qcert is built with the backend; without it, coq-qcert compiles to
+every other target, and its WebAssembly target fails with a message.
+"""
+
+maintainer: "Jerome Simeon <jeromesimeon@me.com>"
+authors: [ "Josh Auerbach <>" "Martin Hirzel <>" "Louis Mandel <>" "Avi Shinnar <>" "Jerome Simeon <>" ]
+
+license: "Apache-2.0"
+homepage: "https://querycert.github.io"
+bug-reports: "https://github.com/querycert/qcert/issues"
+dev-repo: "git+https://github.com/querycert/qcert"
+
+build: [
+  # The runtime, runtimes/assemblyscript/build/untouched.wasm, compiled
+  # from AssemblyScript; npm downloads the compiler.
+  ["sh" "-c" "cd runtimes/assemblyscript && npm install && npm run asbuild:untouched"]
+  ["dune" "build" "-j" jobs "-p" name]
+]
+depends: [
+  "ocaml" {>= "4.09.1" & < "4.13"}
+  "dune"
+  "wasm" {= "1.0.1"}
+  "conf-npm" {build}
+]
+
+tags: [ "keyword:databases" "keyword:queries" "keyword:compiler" "keyword:webassembly" ]
