@@ -102,21 +102,22 @@ function compare(v1, v2) {
     for (const f2 in v2) { fields2.push(f2); }
     fields1.sort(compare);
     fields2.sort(compare);
-    for (let i = 0; i < fields1.length; i=i+1) {
-      if (!(Object.prototype.hasOwnProperty.call(v2,fields1[i]))) {
-        return -1;
+    /* Lexicographic on the sorted (field, value) pairs, then on the number
+       of fields: a total order, so that sorting and the merges of bminus
+       and bmin are consistent when the field sets differ (e.g. {$left: x}
+       and {$right: y}). */
+    const n = Math.min(fields1.length, fields2.length);
+    for (let i = 0; i < n; i=i+1) {
+      const kc = compare(fields1[i], fields2[i]);
+      if (kc != 0) {
+        return kc;
       }
-      const fc = compare(v1[fields1[i]], v2[fields1[i]]);
+      const fc = compare(v1[fields1[i]], v2[fields2[i]]);
       if (fc != 0) {
         return fc;
       }
     }
-    for (let i = 0; i < fields2.length; i=i+1) {
-      if (!(Object.prototype.hasOwnProperty.call(v1,fields2[i]))) {
-        return +1;
-      }
-    }
-    return 0;
+    return compare(fields1.length, fields2.length);
   }
   if (v1 != v2) {
     return v1 < v2 ? -1 : +1;
@@ -340,7 +341,7 @@ function min(b1, b2) {
       i2=i2+1;
     }
     if (i2 < length2) {
-      if (compare(v1[i1],v2[i2]) === 0) result.push(v1[i1]);
+      if (compare(v1[i1],v2[i2]) === 0) { result.push(v1[i1]); i2=i2+1; }
     }
   }
   return boxColl(result);
@@ -518,7 +519,7 @@ function natSum(b) {
 }
 function natMin(b) {
   const content = unboxColl(b);
-  let result = content[0] || 0;
+  let result = collLength(b) > 0 ? content[0] : 0n;
   for (let i = 0; i < collLength(b); i=i+1) {
     if (content[i] < result) {
       result = content[i];
@@ -528,7 +529,7 @@ function natMin(b) {
 }
 function natMax(b) {
   const content = unboxColl(b);
-  let result = content[0] || 0;
+  let result = collLength(b) > 0 ? content[0] : 0n;
   for (let i = 0; i < collLength(b); i=i+1) {
     if (content[i] > result) {
       result = content[i];
