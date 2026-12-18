@@ -14,6 +14,7 @@
 
 MODULES = \
 	Version \
+	Utils/IntuitionCompat \
 	Utils/CoqLibAdd \
 	Utils/Lift \
 	Utils/ListAdd \

@@ -15,6 +15,7 @@
 (** This module contains additional definitions and lemmas on strings,
  including a total order relation. *)
 
+Require Import IntuitionCompat.
 Require Import Bool.
 Require Import List.
 Require Import String.

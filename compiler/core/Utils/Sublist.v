@@ -708,7 +708,7 @@ Section Sublist.
         split.
         * eauto.
         * constructor; trivial.
-      + destruct (IHsublist x l l' H H0 (eq_refl _)) as [ll [perm subl]].
+      + destruct (IHsublist x l H H0 (eq_refl _)) as [ll [perm subl]].
         exists (x0::ll).
         split.
         * eauto.

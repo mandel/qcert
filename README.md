@@ -24,8 +24,10 @@ opam install coq-qcert
 
 The WebAssembly backend is a separate package, `coq-qcert-wasm`. Its
 runtime is compiled with AssemblyScript, so it needs Node.js and npm,
-and its `wasm` library needs OCaml 4.12 or earlier. Installing it, before
-or after `coq-qcert`, makes opam (re)build `coq-qcert` with the backend:
+and its `wasm` library (1.0.1) needs OCaml 4.12 or earlier. Rocq 9.3
+needs OCaml 4.14, so the backend cannot be installed with this version
+until it moves to `wasm` 2.x. Installing it, before or after
+`coq-qcert`, makes opam (re)build `coq-qcert` with the backend:
 
 ```
 opam install coq-qcert-wasm coq-qcert
@@ -51,7 +53,7 @@ To build Q\*cert from the source, you will need:
   - calendar, a library for manipulating date and time
   - uri, a library for processing URIs
   - wasm 1.0.1, a WebAssembly reference interpreter (optional: only for the WebAssembly backend)
-- Coq 8.15.1 or later (https://coq.inria.fr/) along with the following libraries:
+- Rocq 9.3 (https://rocq-prover.org/) and its standard library, along with the following libraries:
   - jsast, a minimal AST for JavaScript
 
 An easy way to get set up on most platforms is to use the OCaml package manager (https://opam.ocaml.org). Once opam is installed, you can just add the corresponding libraries:

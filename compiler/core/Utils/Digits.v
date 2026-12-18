@@ -16,6 +16,7 @@
 relies on an intermediate representation of numbers in base 'n'. The
 main use for this is when defining fresh names. *)
 
+Require Import IntuitionCompat.
 Require Import Orders.
 Require Import Ascii.
 Require Import String.

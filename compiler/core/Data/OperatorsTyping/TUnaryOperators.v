@@ -372,7 +372,7 @@ Section TUnaryOperators.
       assert (r1 = τ) by (apply rtype_fequal; assumption).
       apply Forall_app; rewrite Forall_forall in *.
       rewrite H2 in *; assumption.
-      rewrite H3 in *; assumption.
+      inversion H3; subst; assumption.
     - Case "type_OpDistinct"%string.
       dependent induction H.
       autorewrite with alg.
