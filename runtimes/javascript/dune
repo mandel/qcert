@@ -1,7 +1,7 @@
 ; The JavaScript runtime as an OCaml string, for OCaml programs that link
 ; the runtime into the JavaScript they generate.  Q*cert v2.1.1 provided
 ; this as the Js_runtime module of qcert_lib; this library provides it
-; again, alongside coq-qcert.runtime.assemblyscript, which does the same
+; again, alongside coq-qcert-wasm.runtime, which does the same
 ; for the WebAssembly runtime.  The files are concatenated in the order
 ; v2.1.1 used.
 

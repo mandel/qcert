@@ -361,7 +361,7 @@ remove_all_derived:
 	@find . \( -name '*.vo' -or -name '*.vos' -or -name '*.vok' -or -name '*.v.d' -or -name '*.glob'  -or -name '*.aux' \) -print0 | xargs -0 rm -f
 
 Makefile.coq: Makefile Makefile.coq_modules $(FILES)
-	@coq_makefile -f _CoqProject $(FILES) -o Makefile.coq
+	@rocq makefile -f _CoqProject $(FILES) -o Makefile.coq
 
 .PHONY: all clean clean_detritus documentation documentation_old npm qcert
 

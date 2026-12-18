@@ -1,0 +1,10 @@
+; The WebAssembly backend, with its runtime (runtimes/assemblyscript): the
+; opam package coq-qcert-wasm.  It depends on no other part of Q*cert:
+; Wasm_backend.Make takes the extracted modules it needs as a parameter,
+; and compiler/wasm_ast.real.ml applies it.
+
+(library
+ (name qcert_wasm)
+ (public_name coq-qcert-wasm)
+ (wrapped false)
+ (libraries wasm coq-qcert-wasm.runtime))

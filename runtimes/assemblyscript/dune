@@ -1,6 +1,6 @@
 (library
   (name assemblyscript_runtime)
-  (public_name coq-qcert.runtime.assemblyscript)
+  (public_name coq-qcert-wasm.runtime)
   (libraries wasm))
 
 (include_subdirs no)
