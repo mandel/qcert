@@ -233,6 +233,27 @@ Section TNRAEnvRewrite.
     destruct (string_eqdec s s); congruence.
   Qed.
 
+  (* (‵[.. a: d ..]).a ⇒ ‵d *)
+
+  Lemma tdot_const_arrow r a d :
+    edot r a = Some d ->
+    (‵(drec r)) · a ⇒ ‵d.
+  Proof.
+    intros Hd.
+    apply (rewrites_typed_with_untyped _ _ (dot_const r a d Hd)).
+    intros τc τenv τin τout T.
+    inversion T; subst. inversion H5; subst.
+    destruct (typed_unary_op_yields_typed_data _ _ H0 H1) as [x [Hx Hxt]].
+    simpl in *. apply type_cNRAEnvConst.
+    unfold unary_op_eval in Hx. simpl in Hx.
+    unfold edot in Hx. rewrite assoc_lookupr_drec_sort in Hx.
+    change (edot (map (fun x0 : string * data => (fst x0, normalize_data brand_relation_brands (snd x0))) r) a = Some x) in Hx.
+    rewrite edot_map_snd in Hx.
+    unfold edot in Hd, Hx.
+    change (assoc_lookupr ODT_eqdec r a = Some d) in Hd.
+    rewrite Hd in Hx. simpl in Hx. inversion Hx; subst. assumption.
+  Qed.
+
   (* optimizations for Either *)
 
   Lemma teither_app_over_dleft_arrow (q₁ q₂: nraenv_core) d :
