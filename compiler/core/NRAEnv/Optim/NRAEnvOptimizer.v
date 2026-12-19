@@ -3432,7 +3432,6 @@ destruct p1; simpl; try reflexivity.
       ; optim_step_name tunop_over_either_const_app_step
       ; optim_step_name tunop_over_either_const_step
       ; optim_step_name tmapconcat_over_singleton_step
-      ; optim_step_name tdot_const_step
     ].
 
     Remark nraenv_default_tail_optim_list_valid  {fruntime:foreign_runtime}
