@@ -268,6 +268,43 @@ Section TNRAEnvRewrite.
     nraenv_core_inferer.
   Qed.
 
+  (* The source of null_binop_share never typechecks for the whitelisted
+     operators: its second operand null_app ID n2 has an Either type, so
+     the law holds vacuously with types. *)
+  Lemma tnull_binop_share_untyped b n2 τc τenv τin τout :
+    null_binop_share_whitelist b = true ->
+    ~ (cNRAEnvBinop b cNRAEnvID (null_app_core cNRAEnvID n2)) ▷ τin >=> τout ⊣ τc;τenv.
+  Proof.
+    intros W T. unfold null_app_core in T.
+    inversion T; subst; clear T.
+    inversion H7; subst; clear H7.
+    inversion H8; subst; clear H8.
+    inversion H9; subst; clear H9.
+    inversion H4; subst; clear H4.
+    destruct b; try discriminate W; inversion H2.
+  Qed.
+
+  Lemma tnull_binop_share_arrow b n1 n2 :
+    null_binop_share_whitelist b = true ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    null_binop_share_source b n1 n2 ⇒ null_binop_share_target b n1 n2.
+  Proof.
+    intros W H1 H2.
+    apply (rewrites_typed_with_untyped _ _ (null_binop_share b n1 n2 H1 H2)).
+    intros τc τenv τin τout T.
+    exfalso. revert T.
+    unfold null_binop_share_source, null_app_core.
+    intro T.
+    repeat match goal with
+      | H : nraenv_core_type _ (cNRAEnvApp _ _) _ _ _ |- _ => inversion H; subst; clear H
+      | H : nraenv_core_type _ (cNRAEnvEither _ _) _ _ _ |- _ => inversion H; subst; clear H
+      | H : nraenv_core_type _ (cNRAEnvUnop OpLeft _) _ _ _ |- _ => inversion H; subst; clear H
+      end.
+    eapply tnull_binop_share_untyped; [ eassumption | ].
+    unfold null_app_core.
+    eassumption.
+  Qed.
+
   Lemma teither_app_over_aright_arrow q₁ q₂ q :
     (cNRAEnvEither q₁ q₂) ◯ (cNRAEnvUnop OpRight q) ⇒ q₂ ◯ q.
   Proof.
