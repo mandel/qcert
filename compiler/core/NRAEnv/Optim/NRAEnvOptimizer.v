@@ -2918,6 +2918,82 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
+  (* (Const [.. a: d ..]).a ⇒ₓ Const d *)
+
+  Definition tdot_const_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvUnop (OpDot a) (NRAEnvConst (drec r)) =>
+      match edot r a with
+      | Some d => NRAEnvConst d
+      | None => p
+      end
+    | _ => p
+    end.
+
+  Lemma edot_map_snd {A B} (f:A->B) (l:list (string*A)) s :
+    edot (map (fun x => (fst x, f (snd x))) l) s = option_map f (edot l s).
+  Proof.
+    induction l as [|[k v] l IH]; simpl; trivial.
+    unfold edot in *; simpl in *.
+    rewrite IH.
+    destruct (assoc_lookupr string_eqdec l s); simpl; trivial.
+    destruct (string_eqdec s k); trivial.
+  Qed.
+
+  Lemma tdot_const_fun_eq {model:basic_model} (p: nraenv) :
+    p ≡ₓ tdot_const_fun p.
+  Proof.
+    destruct p; try reflexivity. simpl.
+    destruct u; try reflexivity.
+    destruct p; try reflexivity.
+    destruct d; try reflexivity.
+    simpl.
+    case_eq (edot l s); [intros d Hd | intros; reflexivity].
+    unfold nraenv_eq; intros; simpl.
+    unfold nraenv_eval; simpl.
+    unfold edot in *. rewrite assoc_lookupr_drec_sort.
+    change (edot (map (fun x0 : string * data => (fst x0, normalize_data h (snd x0))) l) s = Some (normalize_data h d)).
+    rewrite edot_map_snd. unfold edot.
+    change (assoc_lookupr ODT_eqdec l s = Some d) in Hd.
+    rewrite Hd. reflexivity.
+  Qed.
+
+  Lemma tdot_const_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tdot_const_fun p.
+  Proof.
+    apply rewrites_typed_with_untyped.
+    - apply tdot_const_fun_eq.
+    - intros τc τenv τin τout.
+      destruct p; try tauto. simpl.
+      destruct u; try tauto.
+      destruct p; try tauto.
+      destruct d; try tauto.
+      simpl.
+      case_eq (edot l s); [intros d Hd | intros; tauto].
+      intros T.
+      unfold nraenv_type in *; simpl in *.
+      inversion T; subst. inversion H5; subst.
+      destruct (typed_unary_op_yields_typed_data _ _ H0 H1) as [x [Hx Hxt]].
+      simpl in *. apply type_cNRAEnvConst.
+      unfold unary_op_eval in Hx. simpl in Hx.
+      unfold edot in Hx. rewrite assoc_lookupr_drec_sort in Hx.
+      change (edot (map (fun x0 : string * data => (fst x0, normalize_data brand_relation_brands (snd x0))) l) s = Some x) in Hx.
+      rewrite edot_map_snd in Hx.
+      unfold edot in Hd. simpl in Hd. unfold edot in Hx.
+      change (assoc_lookupr ODT_eqdec l s = Some d) in Hd.
+      rewrite Hd in Hx. simpl in Hx. inversion Hx; subst. assumption.
+  Qed.
+
+  Definition tdot_const_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "dot/const" (* name *)
+         "Folds a field access on a constant record" (* description *)
+         "tdot_const_fun" (* lemma name *)
+         tdot_const_fun (* lemma *).
+
+  Definition tdot_const_step_correct {model:basic_model}
+    := mkOptimizerStepModel tdot_const_step tdot_const_fun_correctness.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3016,6 +3092,7 @@ destruct p1; simpl; try reflexivity.
         ; tcount_over_flat_map_either_nil_app_singleton_step
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
+        ; tdot_const_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3116,6 +3193,7 @@ destruct p1; simpl; try reflexivity.
         ; tcount_over_flat_map_either_nil_app_singleton_step_correct
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
+        ; tdot_const_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
