@@ -1748,6 +1748,99 @@ Section ROptimEnv.
     rewrite NoDup_bdistinct; trivial.
   Qed.
 
+  (* SQLToNRACert translates the three-valued AND and OR of SQL
+     (NRAEnvAnd3 and NRAEnvOr3, jsql/formula/TnullFN.v) into a term that
+     evaluates its first operand three times and its second four times,
+     so a chain of n conditions grows as 3^n (dbcert, DECISIONS D36).
+     The operands are re-evaluated with a different input but the same
+     environment: when they ignore their input, they can be evaluated
+     once, into a record that becomes the environment of the template,
+     which reads them with Env.s1# and Env.s2#.
+
+     bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2 is NRAEnvAnd3 n1 n2 for
+     b = OpAnd, f1 = f2 = ¬ID, and NRAEnvOr3 n1 n2 for b = OpOr,
+     f1 = f2 = ID (with NRAEnvHdDef and NRAEnvNullApp unfolded). *)
+
+  Definition bool3_template
+             (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv_core) : nraenv_core :=
+    cNRAEnvApp
+      (cNRAEnvEither
+         (cNRAEnvApp
+            (cNRAEnvEither
+               (cNRAEnvApp
+                  (cNRAEnvEither
+                     (cNRAEnvUnop OpLeft
+                                  (cNRAEnvBinop b cNRAEnvID
+                                                (cNRAEnvApp (cNRAEnvEither cNRAEnvID (cNRAEnvUnop OpRight cNRAEnvID)) n2)))
+                     (cNRAEnvUnop OpRight cNRAEnvID))
+                  n1)
+               (cNRAEnvApp
+                  (cNRAEnvEither cNRAEnvID d1)
+                  (cNRAEnvBinop OpBagNth
+                                (cNRAEnvSelect (cNRAEnvEither f1 e1) (cNRAEnvUnop OpBag n1))
+                                (cNRAEnvConst (dnat Z0)))))
+            n2)
+         (cNRAEnvApp
+            (cNRAEnvEither
+               (cNRAEnvApp
+                  (cNRAEnvEither cNRAEnvID d2)
+                  (cNRAEnvBinop OpBagNth
+                                (cNRAEnvSelect (cNRAEnvEither f2 e2) (cNRAEnvUnop OpBag n2))
+                                (cNRAEnvConst (dnat Z0))))
+               d3)
+            n2))
+      n1.
+
+  (* bool3_template b … n1 n2
+       ≡ₑ (bool3_template b … (Env.s1#) (Env.s2#)) ◯ₑ ([s1#: n1] ⊕ [s2#: n2])
+     when n1 and n2 ignore ID, and f1 e1 d1 f2 e2 d2 d3 ignore Env.
+     This untyped equivalence holds for every binary operator b, and is
+     the substantive guarantee.  The typed version, tbool3_share_arrow in
+     TNRAEnvRewrite.v, is restricted to b = OpAnd and b = OpOr. *)
+
+  Lemma bool3_share
+        (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv_core) :
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    nraenv_core_ignores_env f1 -> nraenv_core_ignores_env e1 -> nraenv_core_ignores_env d1 ->
+    nraenv_core_ignores_env f2 -> nraenv_core_ignores_env e2 -> nraenv_core_ignores_env d2 ->
+    nraenv_core_ignores_env d3 ->
+    bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2
+    ≡ₑ cNRAEnvAppEnv
+         (bool3_template b f1 e1 d1 f2 e2 d2 d3
+                         (cNRAEnvUnop (OpDot "s1#") cNRAEnvEnv)
+                         (cNRAEnvUnop (OpDot "s2#") cNRAEnvEnv))
+         (cNRAEnvBinop OpRecConcat
+                       (cNRAEnvUnop (OpRec "s1#") n1)
+                       (cNRAEnvUnop (OpRec "s2#") n2)).
+  Proof.
+  intros Hn1 Hn2 Hf1 He1 Hd1 Hf2 He2 Hd2 Hd3.
+  unfold nraenv_core_eq; intros h c dn_c env dn_env x dn_x.
+  assert (E1: exists v1, forall y, nraenv_core_eval h c n1 env y = v1) by (exists (nraenv_core_eval h c n1 env x); intros; apply nraenv_core_ignores_id_swap; auto).
+  assert (E2: exists v2, forall y, nraenv_core_eval h c n2 env y = v2) by (exists (nraenv_core_eval h c n2 env x); intros; apply nraenv_core_ignores_id_swap; auto).
+  destruct E1 as [v1 E1]; destruct E2 as [v2 E2].
+  unfold bool3_template. simpl.
+  rewrite ?E1, ?E2.
+  assert (OL: forall (f g: data -> option data) o, (forall y, f y = g y) -> olift f o = olift g o)
+    by (intros f g [o | ] H; [simpl; apply H | reflexivity]).
+  assert (Ef1: forall e' y, nraenv_core_eval h c f1 e' y = nraenv_core_eval h c f1 env y) by (intros; apply (nraenv_core_ignores_env_swap f1); auto).
+  assert (Ee1: forall e' y, nraenv_core_eval h c e1 e' y = nraenv_core_eval h c e1 env y) by (intros; apply (nraenv_core_ignores_env_swap e1); auto).
+  assert (Ed1: forall e' y, nraenv_core_eval h c d1 e' y = nraenv_core_eval h c d1 env y) by (intros; apply (nraenv_core_ignores_env_swap d1); auto).
+  assert (Ef2: forall e' y, nraenv_core_eval h c f2 e' y = nraenv_core_eval h c f2 env y) by (intros; apply (nraenv_core_ignores_env_swap f2); auto).
+  assert (Ee2: forall e' y, nraenv_core_eval h c e2 e' y = nraenv_core_eval h c e2 env y) by (intros; apply (nraenv_core_ignores_env_swap e2); auto).
+  assert (Ed2: forall e' y, nraenv_core_eval h c d2 e' y = nraenv_core_eval h c d2 env y) by (intros; apply (nraenv_core_ignores_env_swap d2); auto).
+  assert (Ed3: forall e' y, nraenv_core_eval h c d3 e' y = nraenv_core_eval h c d3 env y) by (intros; apply (nraenv_core_ignores_env_swap d3); auto).
+  destruct v1 as [a | ].
+  2:{ simpl. reflexivity. }
+  destruct v2 as [a2 | ].
+  2:{ simpl. destruct a; simpl; try reflexivity; rewrite E2; reflexivity. }
+  simpl.
+  destruct a; simpl; try reflexivity.
+  all: destruct a2; simpl; try reflexivity.
+  all: do 6 (repeat first [rewrite E1 | rewrite E2 | rewrite (Ef1 (drec _)) | rewrite (Ee1 (drec _)) | rewrite (Ed1 (drec _)) | rewrite (Ef2 (drec _)) | rewrite (Ee2 (drec _)) | rewrite (Ed2 (drec _)) | rewrite (Ed3 (drec _))]; simpl).
+  all: try reflexivity.
+  all: apply OL; intros y; destruct y; try reflexivity; first [exact (eq_sym (Ed1 _ _)) | exact (eq_sym (Ed2 _ _))].
+  Qed.
+
   (** Some optimizations are best seen through outlining -- the 
        opposite of inlining.  This allows sharing of common sub-expressions.
        To enable this, we first define the "last" part of a computation.

@@ -2918,20 +2918,12 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
-  (* SQLToNRACert translates the three-valued AND and OR of SQL
-     (NRAEnvAnd3 and NRAEnvOr3, jsql/formula/TnullFN.v) into a term that
-     evaluates its first operand three times and its second four times,
-     so a chain of n conditions grows as 3^n (dbcert, DECISIONS D36).
-     The operands are re-evaluated with a different input but the same
-     environment: when they ignore their input, they can be evaluated
-     once, into a record that becomes the environment of the template,
-     which reads them with Env.s1# and Env.s2#.
+  (* nraenv version of the template bool3_template (NRAEnvRewrite.v), used
+     to build the output of tbool3_share_fun.  The explanation of the
+     template and of the law is next to bool3_template and bool3_share
+     (NRAEnvRewrite.v) and tbool3_share_arrow (TNRAEnvRewrite.v). *)
 
-     bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2 is NRAEnvAnd3 n1 n2 for
-     b = OpAnd, f1 = f2 = ¬ID, and NRAEnvOr3 n1 n2 for b = OpOr,
-     f1 = f2 = ID (with NRAEnvHdDef and NRAEnvNullApp unfolded). *)
-
-  Definition bool3_template {fruntime:foreign_runtime}
+  Definition nraenv_bool3_template {fruntime:foreign_runtime}
              (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv) : nraenv :=
     NRAEnvApp
       (NRAEnvEither
@@ -2960,65 +2952,6 @@ destruct p1; simpl; try reflexivity.
                d3)
             n2))
       n1.
-
-  (* bool3_template b … n1 n2
-       ≡ₓ (bool3_template b … (Env.s1#) (Env.s2#)) ◯ₑ ([s1#: n1] ⊕ [s2#: n2])
-     when n1 and n2 ignore ID, and f1 e1 d1 f2 e2 d2 d3 ignore Env.
-     This untyped equivalence (tbool3_share_eq below) holds for every
-     binary operator b, and is the substantive guarantee.
-
-     The rewrite function is restricted to b = OpAnd and b = OpOr, which are
-     the only operators SQLToNRACert uses.  The reason is the typed
-     correctness (⇒ₓ), which also requires the right-hand side to be typed
-     whenever the left-hand side is.  For a generic b this fails: the copies
-     of n1 are typed independently and may get different types, while
-     Env.s1# has a single type.  For OpAnd and OpOr, however, the
-     template is never well-typed in Q*cert (the second operand of b is
-     (Either ID (Right ID)) applied to n2, of type Either _ _, where OpAnd
-     and OpOr require Bool), so the typed correctness is vacuous. *)
-
-  Lemma tbool3_share_eq {fruntime:foreign_runtime}
-        (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv) :
-    nraenv_ignores_id n1 -> nraenv_ignores_id n2 ->
-    nraenv_ignores_env f1 -> nraenv_ignores_env e1 -> nraenv_ignores_env d1 ->
-    nraenv_ignores_env f2 -> nraenv_ignores_env e2 -> nraenv_ignores_env d2 ->
-    nraenv_ignores_env d3 ->
-    bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2
-    ≡ₓ NRAEnvAppEnv
-         (bool3_template b f1 e1 d1 f2 e2 d2 d3
-                         (NRAEnvUnop (OpDot "s1#") NRAEnvEnv)
-                         (NRAEnvUnop (OpDot "s2#") NRAEnvEnv))
-         (NRAEnvBinop OpRecConcat
-                      (NRAEnvUnop (OpRec "s1#") n1)
-                      (NRAEnvUnop (OpRec "s2#") n2)).
-  Proof.
-  intros Hn1 Hn2 Hf1 He1 Hd1 Hf2 He2 Hd2 Hd3.
-  unfold nraenv_eq; intros h c dn_c env dn_env x dn_x.
-  assert (E1: exists v1, forall y, nraenv_eval h c n1 env y = v1) by (exists (nraenv_eval h c n1 env x); intros; apply nraenv_ignores_id_swap; auto).
-  assert (E2: exists v2, forall y, nraenv_eval h c n2 env y = v2) by (exists (nraenv_eval h c n2 env x); intros; apply nraenv_ignores_id_swap; auto).
-  destruct E1 as [v1 E1]; destruct E2 as [v2 E2].
-  unfold bool3_template. unfold nraenv_eval in *; simpl in *.
-  rewrite ?E1, ?E2.
-  assert (OL: forall (f g: data -> option data) o, (forall y, f y = g y) -> olift f o = olift g o)
-    by (intros f g [o | ] H; [simpl; apply H | reflexivity]).
-  assert (Ef1: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core f1) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core f1) env y) by (intros; apply (nraenv_ignores_env_swap f1); auto).
-  assert (Ee1: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core e1) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core e1) env y) by (intros; apply (nraenv_ignores_env_swap e1); auto).
-  assert (Ed1: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core d1) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core d1) env y) by (intros; apply (nraenv_ignores_env_swap d1); auto).
-  assert (Ef2: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core f2) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core f2) env y) by (intros; apply (nraenv_ignores_env_swap f2); auto).
-  assert (Ee2: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core e2) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core e2) env y) by (intros; apply (nraenv_ignores_env_swap e2); auto).
-  assert (Ed2: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core d2) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core d2) env y) by (intros; apply (nraenv_ignores_env_swap d2); auto).
-  assert (Ed3: forall e' y, nraenv_core_eval h c (nraenv_to_nraenv_core d3) e' y = nraenv_core_eval h c (nraenv_to_nraenv_core d3) env y) by (intros; apply (nraenv_ignores_env_swap d3); auto).
-  destruct v1 as [a | ].
-  2:{ simpl. reflexivity. }
-  destruct v2 as [a2 | ].
-  2:{ simpl. destruct a; simpl; try reflexivity; rewrite E2; reflexivity. }
-  simpl.
-  destruct a; simpl; try reflexivity.
-  all: destruct a2; simpl; try reflexivity.
-  all: do 6 (repeat first [rewrite E1 | rewrite E2 | rewrite (Ef1 (drec _)) | rewrite (Ee1 (drec _)) | rewrite (Ed1 (drec _)) | rewrite (Ef2 (drec _)) | rewrite (Ee2 (drec _)) | rewrite (Ed2 (drec _)) | rewrite (Ed3 (drec _))]; simpl).
-  all: try reflexivity.
-  all: apply OL; intros y; destruct y; try reflexivity; first [exact (eq_sym (Ed1 _ _)) | exact (eq_sym (Ed2 _ _))].
-Qed.
 
   (* The operands of the shared template are field reads of the
      environment, [Env.s1#] and [Env.s2#], which ignore ID.  Without the
@@ -3068,7 +3001,7 @@ Qed.
           && (match b with OpAnd | OpOr => true | _ => false end))%bool
       then
         NRAEnvAppEnv
-          (bool3_template b f1 e1 d1 f2 e2 d2 d3
+          (nraenv_bool3_template b f1 e1 d1 f2 e2 d2 d3
                           (NRAEnvUnop (OpDot "s1#") NRAEnvEnv)
                           (NRAEnvUnop (OpDot "s2#") NRAEnvEnv))
           (NRAEnvBinop OpRecConcat
@@ -3078,43 +3011,38 @@ Qed.
     | _ => p
     end.
 
-  Lemma tbool3_share_rw_refl {model:basic_model} (p:nraenv) : p ⇒ₓ p.
-  Proof.
-    unfold tnraenv_rewrites_to; auto.
-  Qed.
-
   Lemma tbool3_share_fun_correctness {model:basic_model} (p: nraenv) :
     p ⇒ₓ tbool3_share_fun p.
   Proof.
+    assert (Hrefl: forall q:nraenv, q ⇒ₓ q)
+      by (intros q; unfold tnraenv_rewrites_to; auto).
     unfold tbool3_share_fun.
     repeat match goal with
            | |- tnraenv_rewrites_to _ (match ?t with _ => _ end) =>
              lazymatch type of t with
              | bool => fail
-             | _ => destruct t; try apply tbool3_share_rw_refl
+             | _ => destruct t; try apply Hrefl
              end
            end.
     all: try (match goal with
               | |- _ ⇒ₓ (if ?c then _ else _) =>
-                destruct c eqn:Hc; [|apply tbool3_share_rw_refl]
+                destruct c eqn:Hc; [|apply Hrefl]
               end).
-    (* The source is never well-typed when b is OpAnd or OpOr. *)
-    apply andb_prop in Hc; destruct Hc as [_ Hb].
-    intros τc τenv τin τout Hty. exfalso.
-    simpl in Hty.
-    inversion Hty; subst; clear Hty.
-    destruct b; try discriminate Hb; clear Hb.
-    all: repeat match goal with
-                | H : nraenv_core_type _ ?op _ _ _ |- _ =>
-                  lazymatch op with
-                  | cNRAEnvEither _ _ => inversion H; subst; clear H
-                  | cNRAEnvApp _ _ => inversion H; subst; clear H
-                  | cNRAEnvUnop _ _ => inversion H; subst; clear H
-                  | cNRAEnvBinop _ _ _ => inversion H; subst; clear H
-                  | cNRAEnvID => inversion H; subst; clear H
-                  end
-                end.
-    all: inversion H14; subst; inversion H19.
+    repeat match type of Hc with
+           | (_ && _)%bool = true =>
+             apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+           end.
+    assert (Heq: forall a a':nraenv, equiv_decb a a' = true -> a = a').
+    { intros a a' H. unfold equiv_decb in H.
+      destruct (equiv_dec a a') as [e|e]; [exact e|discriminate]. }
+    repeat match goal with
+           | H : equiv_decb _ _ = true |- _ => apply Heq in H; subst
+           end.
+    assert (Hb: b = OpAnd \/ b = OpOr)
+      by (destruct b; simpl in *; try discriminate; auto).
+    apply tbool3_share_arrow; try exact Hb;
+      first [ apply nraenv_ignores_id_nraenv_core_eq; apply nraenv_ignores_id_eq; assumption
+            | apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption ].
   Qed.
 
   Definition tbool3_share_step {fruntime:foreign_runtime}
