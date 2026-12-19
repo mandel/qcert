@@ -2918,6 +2918,64 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
+  (* SQLToNRACert translates an arithmetic operator on nullable operands
+     (NRAEnvNullBinOp, jsql/term/TnullFTN.v) into a term that evaluates
+     each operand twice, so a + a + … + a with n terms grows as 2^n
+     (dbcert, DECISIONS D36). The operands are re-evaluated with a
+     different input but the same environment: when they ignore their
+     input, they can be evaluated once, into a record that becomes the
+     environment of the term, which reads them with Env.s1# and Env.s2#.
+
+     null_binop_template b x1 x2 x1' x2' is NRAEnvNullBinOp b n1 n2 for
+     x1 = x1' = n1 and x2 = x2' = n2 (with NRAEnvNullApp unfolded):
+       NullApp (NullApp (NullApp (Left (ID b NullApp ID x2')) x1') x2) x1
+     where NullApp f a = (Either f (Right ID)) ◯ a. *)
+
+  Definition null_app {fruntime:foreign_runtime} (f a:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither f (NRAEnvUnop OpRight NRAEnvID)) a.
+
+  (* null_app (null_app (null_app (Left (Binop b ID (null_app ID n2))) n1) n2) n1
+       ⇒ₓ (null_app (null_app (Left (Binop b (null_app ID Env.s1#) ID)) Env.s2#) Env.s1#)
+            ◯ₑ ([s1#: n1] ⊕ [s2#: n2])
+     when n1 and n2 ignore ID *)
+
+  Definition tnull_binop_share_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvUnop OpRight NRAEnvID))
+              n2b)
+           (NRAEnvUnop OpRight NRAEnvID))
+        n1b =>
+      if (equiv_decb n1a n1b && equiv_decb n2a n2b
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a)%bool
+      then
+        NRAEnvAppEnv
+          (null_app
+             (null_app
+                (NRAEnvUnop OpLeft
+                            (NRAEnvBinop b
+                                         (null_app NRAEnvID (NRAEnvUnop (OpDot "s1#") NRAEnvEnv))
+                                         NRAEnvID))
+                (NRAEnvUnop (OpDot "s2#") NRAEnvEnv))
+             (NRAEnvUnop (OpDot "s1#") NRAEnvEnv))
+          (NRAEnvBinop OpRecConcat
+                       (NRAEnvUnop (OpRec "s1#") n1a)
+                       (NRAEnvUnop (OpRec "s2#") n2a))
+      else p
+    | _ => p
+    end.
+
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
