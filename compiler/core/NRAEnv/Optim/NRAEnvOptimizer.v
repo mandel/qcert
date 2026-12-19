@@ -2918,6 +2918,101 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
+  (* SQLToNRACert translates the three-valued AND and OR of SQL
+     (NRAEnvAnd3 and NRAEnvOr3, jsql/formula/TnullFN.v) into a term that
+     evaluates its first operand three times and its second four times,
+     so a chain of n conditions grows as 3^n (dbcert, DECISIONS D36).
+     The operands are re-evaluated with a different input but the same
+     environment: when they ignore their input, they can be evaluated
+     once, into a record that becomes the environment of the template,
+     which reads them with Env.s1# and Env.s2#.
+
+     bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2 is NRAEnvAnd3 n1 n2 for
+     b = OpAnd, f1 = f2 = ¬ID, and NRAEnvOr3 n1 n2 for b = OpOr,
+     f1 = f2 = ID (with NRAEnvHdDef and NRAEnvNullApp unfolded). *)
+
+  Definition bool3_template {fruntime:foreign_runtime}
+             (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv) : nraenv :=
+    NRAEnvApp
+      (NRAEnvEither
+         (NRAEnvApp
+            (NRAEnvEither
+               (NRAEnvApp
+                  (NRAEnvEither
+                     (NRAEnvUnop OpLeft
+                                 (NRAEnvBinop b NRAEnvID
+                                              (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2)))
+                     (NRAEnvUnop OpRight NRAEnvID))
+                  n1)
+               (NRAEnvApp
+                  (NRAEnvEither NRAEnvID d1)
+                  (NRAEnvBinop OpBagNth
+                               (NRAEnvSelect (NRAEnvEither f1 e1) (NRAEnvUnop OpBag n1))
+                               (NRAEnvConst (dnat Z0)))))
+            n2)
+         (NRAEnvApp
+            (NRAEnvEither
+               (NRAEnvApp
+                  (NRAEnvEither NRAEnvID d2)
+                  (NRAEnvBinop OpBagNth
+                               (NRAEnvSelect (NRAEnvEither f2 e2) (NRAEnvUnop OpBag n2))
+                               (NRAEnvConst (dnat Z0))))
+               d3)
+            n2))
+      n1.
+
+  (* bool3_template b … n1 n2
+       ⇒ₓ (bool3_template b … (Env.s1#) (Env.s2#)) ◯ₑ ([s1#: n1] ⊕ [s2#: n2])
+     when n1 and n2 ignore ID, and f1 e1 d1 f2 e2 d2 d3 ignore Env *)
+
+  Definition tbool3_share_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID d1)
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f1 e1) (NRAEnvUnop OpBag n1b))
+                                 (NRAEnvConst (dnat Z0)))))
+              n2b)
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID d2)
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f2 e2) (NRAEnvUnop OpBag n2c))
+                                 (NRAEnvConst (dnat Z0))))
+                 d3)
+              n2d))
+        n1c =>
+      if (equiv_decb n1a n1b && equiv_decb n1a n1c
+          && equiv_decb n2a n2b && equiv_decb n2a n2c && equiv_decb n2a n2d
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a
+          && nraenv_ignores_env_fun f1 && nraenv_ignores_env_fun e1 && nraenv_ignores_env_fun d1
+          && nraenv_ignores_env_fun f2 && nraenv_ignores_env_fun e2 && nraenv_ignores_env_fun d2
+          && nraenv_ignores_env_fun d3)%bool
+      then
+        NRAEnvAppEnv
+          (bool3_template b f1 e1 d1 f2 e2 d2 d3
+                          (NRAEnvUnop (OpDot "s1#") NRAEnvEnv)
+                          (NRAEnvUnop (OpDot "s2#") NRAEnvEnv))
+          (NRAEnvBinop OpRecConcat
+                       (NRAEnvUnop (OpRec "s1#") n1a)
+                       (NRAEnvUnop (OpRec "s2#") n2a))
+      else p
+    | _ => p
+    end.
+
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
