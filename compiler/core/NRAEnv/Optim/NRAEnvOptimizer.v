@@ -3514,7 +3514,8 @@ destruct p1; simpl; try reflexivity.
   Qed.
 
     Definition default_nraenv_optim_phases {fruntime:foreign_runtime} :=
-      ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
+      ("[nraenv] share"%string,[optim_step_name tnull_binop_share_step],5)
+        :: ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
         :: ("[nraenv] tail"%string,nraenv_default_tail_optim_list,15)
         :: nil.
 
