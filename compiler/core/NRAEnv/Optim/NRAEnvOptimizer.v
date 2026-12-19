@@ -2918,6 +2918,19 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
+  (* (Const [.. a: d ..]).a ⇒ₓ Const d *)
+
+  Definition tdot_const_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvUnop (OpDot a) (NRAEnvConst (drec r)) =>
+      match edot r a with
+      | Some d => NRAEnvConst d
+      | None => p
+      end
+    | _ => p
+    end.
+
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
