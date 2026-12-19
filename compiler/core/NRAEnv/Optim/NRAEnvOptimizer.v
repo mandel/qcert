@@ -3020,6 +3020,14 @@ destruct p1; simpl; try reflexivity.
   all: apply OL; intros y; destruct y; try reflexivity; first [exact (eq_sym (Ed1 _ _)) | exact (eq_sym (Ed2 _ _))].
 Qed.
 
+  (* The operands of the shared template are field reads of the
+     environment, [Env.s1#] and [Env.s2#], which ignore ID.  Without the
+     extra guard (neither n1a nor n2a is such a read) the output of
+     tbool3_share_fun would match its own guard again, and every further
+     pass of the optimizer would wrap another AppEnv layer around the
+     same expression. *)
+  Definition nraenv_is_env_dot {fruntime:foreign_runtime} (p:nraenv) : bool :=
+    match p with NRAEnvUnop (OpDot _) NRAEnvEnv => true | _ => false end.
 
   Definition tbool3_share_fun {fruntime:foreign_runtime} (p: nraenv) :=
     match p with
@@ -3056,6 +3064,7 @@ Qed.
           && nraenv_ignores_env_fun f1 && nraenv_ignores_env_fun e1 && nraenv_ignores_env_fun d1
           && nraenv_ignores_env_fun f2 && nraenv_ignores_env_fun e2 && nraenv_ignores_env_fun d2
           && nraenv_ignores_env_fun d3
+          && negb (nraenv_is_env_dot n1a) && negb (nraenv_is_env_dot n2a)
           && (match b with OpAnd | OpOr => true | _ => false end))%bool
       then
         NRAEnvAppEnv
