@@ -2918,6 +2918,155 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
+  (* SQLToNRACert translates an arithmetic operator on nullable operands
+     (NRAEnvNullBinOp, jsql/term/TnullFTN.v) into a term that evaluates
+     each operand twice, so a + a + … + a with n terms grows as 2^n
+     (dbcert, DECISIONS D36). The operands are re-evaluated with a
+     different input but the same environment: when they ignore their
+     input, they can be evaluated once, into a record that becomes the
+     environment of the term, which reads them with Env.s1# and Env.s2#.
+
+     null_binop_template b x1 x2 x1' x2' is NRAEnvNullBinOp b n1 n2 for
+     x1 = x1' = n1 and x2 = x2' = n2 (with NRAEnvNullApp unfolded):
+       NullApp (NullApp (NullApp (Left (ID b NullApp ID x2')) x1') x2) x1
+     where NullApp f a = (Either f (Right ID)) ◯ a. *)
+
+  Definition null_app {fruntime:foreign_runtime} (f a:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither f (NRAEnvUnop OpRight NRAEnvID)) a.
+
+  (* null_app (null_app (null_app (Left (Binop b ID (null_app ID n2))) n1) n2) n1
+       ≡ₓ null_app (AppEnv (null_app (Left (Binop b Env.l ID)) Env.r)
+                           ([l: ID] ⊕ [r: n2])) n1
+     when n1 and n2 ignore ID. n1 is evaluated once, then n2 (only when n1 is
+     not null), both into the environment of the inner term. The rewrite is
+     only sound with types for the operators whose second operand has a
+     non-Either type; in fact the source is then never well-typed (the second
+     operand null_app ID n2 has an Either type), hence the whitelist. *)
+
+  Definition tnull_binop_share_whitelist {fruntime:foreign_runtime} (b:binary_op) : bool :=
+    match b with
+    | OpAnd | OpOr | OpLt | OpLe | OpStringConcat
+    | OpNatBinary _ | OpFloatBinary _ | OpFloatCompare _ => true
+    | _ => false
+    end.
+
+  Definition tnull_binop_share_source {fruntime:foreign_runtime} (b:binary_op) (n1 n2:nraenv) : nraenv :=
+    null_app
+      (null_app
+         (null_app
+            (NRAEnvUnop OpLeft (NRAEnvBinop b NRAEnvID (null_app NRAEnvID n2)))
+            n1)
+         n2)
+      n1.
+
+  Definition tnull_binop_share_target {fruntime:foreign_runtime} (b:binary_op) (n1 n2:nraenv) : nraenv :=
+    null_app
+      (NRAEnvAppEnv
+         (null_app (NRAEnvUnop OpLeft (NRAEnvBinop b (NRAEnvUnop (OpDot "l") NRAEnvEnv) NRAEnvID))
+                   (NRAEnvUnop (OpDot "r") NRAEnvEnv))
+         (NRAEnvBinop OpRecConcat (NRAEnvUnop (OpRec "l") NRAEnvID) (NRAEnvUnop (OpRec "r") n2)))
+      n1.
+
+  Definition tnull_binop_share_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvUnop OpRight NRAEnvID))
+              n2b)
+           (NRAEnvUnop OpRight NRAEnvID))
+        n1b =>
+      if (equiv_decb n1a n1b && equiv_decb n2a n2b
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a
+          && tnull_binop_share_whitelist b)%bool
+      then tnull_binop_share_target b n1a n2a
+      else p
+    | _ => p
+    end.
+
+  Lemma tnull_binop_share_eq {fruntime:foreign_runtime} b n1 n2 :
+    nraenv_ignores_id n1 -> nraenv_ignores_id n2 ->
+    tnull_binop_share_source b n1 n2 ≡ₓ tnull_binop_share_target b n1 n2.
+  Proof.
+    intros H1 H2 h c dn_c env dn_env x dn_x.
+    unfold nraenv_eval, tnull_binop_share_source, tnull_binop_share_target, null_app; simpl.
+    pose proof (fun y => nraenv_core_ignores_id_swap _ (nraenv_ignores_id_nraenv_core_eq n1 H1) h c env y x) as S1.
+    destruct (nraenv_core_eval h c (nraenv_to_nraenv_core n1) env x) as [v1| ] eqn:E1;
+      simpl; try reflexivity.
+    destruct v1; simpl; try reflexivity.
+    destruct (nraenv_core_eval h c (nraenv_to_nraenv_core n2) env v1) as [v2| ] eqn:E2;
+      simpl; try reflexivity.
+    destruct v2; simpl; try reflexivity.
+    rewrite S1; simpl; rewrite E2; simpl.
+    reflexivity.
+  Qed.
+
+  Lemma tnull_binop_share_untyped {model:basic_model} b n2 τc τenv τin τout :
+    tnull_binop_share_whitelist b = true ->
+    ~ (NRAEnvBinop b NRAEnvID (null_app NRAEnvID n2)) ▷ₓ τin >=> τout ⊣ τc;τenv.
+  Proof.
+    intros W T. unfold nraenv_type, null_app in T; simpl in T.
+    inversion T; subst; clear T.
+    inversion H7; subst; clear H7.
+    inversion H8; subst; clear H8.
+    inversion H9; subst; clear H9.
+    inversion H4; subst; clear H4.
+    destruct b; try discriminate W; inversion H2.
+  Qed.
+
+  Lemma tnull_binop_share_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tnull_binop_share_fun p.
+  Proof.
+    unfold tnull_binop_share_fun.
+    repeat (match goal with
+            | [ |- context [match ?q with _ => _ end] ] => is_var q; destruct q
+            end; try reflexivity).
+    match goal with
+    | [ |- context [if ?c then _ else _] ] => case_eq c; intros E; try reflexivity
+    end.
+    apply andb_prop in E; destruct E as [E E5].
+    apply andb_prop in E; destruct E as [E E4].
+    apply andb_prop in E; destruct E as [E E3].
+    apply andb_prop in E; destruct E as [E1 E2].
+    unfold equiv_decb in E1, E2.
+    destruct (equiv_dec _ _) as [e1| ]; try discriminate.
+    destruct (equiv_dec _ _) as [e2| ]; try discriminate.
+    unfold equiv, complement in e1, e2. subst.
+    rewrite <- nraenv_ignores_id_eq in E3, E4.
+    apply rewrites_typed_with_untyped.
+    - apply (tnull_binop_share_eq b _ _ E3 E4).
+    - intros τc τenv τin τout T.
+      exfalso. revert T.
+      unfold nraenv_type; simpl.
+      intro T.
+      repeat match goal with
+        | H : nraenv_core_type _ (cNRAEnvApp _ _) _ _ _ |- _ => inversion H; subst; clear H
+        | H : nraenv_core_type _ (cNRAEnvEither _ _) _ _ _ |- _ => inversion H; subst; clear H
+        | H : nraenv_core_type _ (cNRAEnvUnop OpLeft _) _ _ _ |- _ => inversion H; subst; clear H
+        end.
+      eapply tnull_binop_share_untyped; [ eassumption | ].
+      unfold nraenv_type; simpl. unfold null_app; simpl.
+      eassumption.
+  Qed.
+
+  Definition tnull_binop_share_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "share/null-binop" (* name *)
+         "Evaluates the operands of a nullable binary operation once" (* description *)
+         "tnull_binop_share_fun" (* lemma name *)
+         tnull_binop_share_fun (* lemma *).
+
+  Definition tnull_binop_share_step_correct {model:basic_model}
+    := mkOptimizerStepModel tnull_binop_share_step tnull_binop_share_fun_correctness.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3016,6 +3165,7 @@ destruct p1; simpl; try reflexivity.
         ; tcount_over_flat_map_either_nil_app_singleton_step
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
+        ; tnull_binop_share_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3116,6 +3266,7 @@ destruct p1; simpl; try reflexivity.
         ; tcount_over_flat_map_either_nil_app_singleton_step_correct
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
+        ; tnull_binop_share_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
