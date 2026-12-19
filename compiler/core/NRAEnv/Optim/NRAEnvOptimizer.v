@@ -3362,6 +3362,38 @@ destruct p1; simpl; try reflexivity.
     vm_compute; trivial.
   Qed.
 
+    (* Steps that can make a plan larger: they push an environment
+       record or a constant into several places.  The shrink phases
+       below run the default steps without them, after the default
+       phases, so that a plan whose default phases were rejected by
+       the size check can still be simplified. *)
+    Definition nraenv_growing_optim_list {fruntime:foreign_runtime} : list string :=
+      [ optim_step_name tappenv_over_app_step
+        ; optim_step_name tappenv_over_binop_step
+        ; optim_step_name tunop_over_either_const_app_step
+      ].
+
+    Definition nraenv_without_growing {fruntime:foreign_runtime} (l:list string) : list string :=
+      List.filter (fun n => if in_dec string_dec n nraenv_growing_optim_list then false else true) l.
+
+    Definition nraenv_shrink_head_optim_list {fruntime:foreign_runtime} : list string :=
+      nraenv_without_growing nraenv_default_head_optim_list.
+
+    Definition nraenv_shrink_tail_optim_list {fruntime:foreign_runtime} : list string :=
+      nraenv_without_growing nraenv_default_tail_optim_list.
+
+    Remark nraenv_shrink_head_optim_list_valid  {fruntime:foreign_runtime}
+    : valid_optims tnraenv_optim_list nraenv_shrink_head_optim_list = (nraenv_shrink_head_optim_list,nil).
+    Proof.
+      vm_compute; trivial.
+    Qed.
+
+    Remark nraenv_shrink_tail_optim_list_valid  {fruntime:foreign_runtime}
+    : valid_optims tnraenv_optim_list nraenv_shrink_tail_optim_list = (nraenv_shrink_tail_optim_list,nil).
+    Proof.
+      vm_compute; trivial.
+    Qed.
+
     Definition default_nraenv_optim_phases {fruntime:foreign_runtime} :=
       ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
         :: ("[nraenv] tail"%string,nraenv_default_tail_optim_list,15)
