@@ -2918,6 +2918,144 @@ destruct p1; simpl; try reflexivity.
   Local Open Scope string.
 
   (* list of all optimizations *)
+  (* nraenv version of the template bool3_template (NRAEnvRewrite.v), used
+     to build the output of tbool3_share_fun.  The explanation of the
+     template and of the law is next to bool3_template and bool3_share
+     (NRAEnvRewrite.v) and tbool3_share_arrow (TNRAEnvRewrite.v). *)
+
+  Definition nraenv_bool3_template {fruntime:foreign_runtime}
+             (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv) : nraenv :=
+    NRAEnvApp
+      (NRAEnvEither
+         (NRAEnvApp
+            (NRAEnvEither
+               (NRAEnvApp
+                  (NRAEnvEither
+                     (NRAEnvUnop OpLeft
+                                 (NRAEnvBinop b NRAEnvID
+                                              (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2)))
+                     (NRAEnvUnop OpRight NRAEnvID))
+                  n1)
+               (NRAEnvApp
+                  (NRAEnvEither NRAEnvID d1)
+                  (NRAEnvBinop OpBagNth
+                               (NRAEnvSelect (NRAEnvEither f1 e1) (NRAEnvUnop OpBag n1))
+                               (NRAEnvConst (dnat Z0)))))
+            n2)
+         (NRAEnvApp
+            (NRAEnvEither
+               (NRAEnvApp
+                  (NRAEnvEither NRAEnvID d2)
+                  (NRAEnvBinop OpBagNth
+                               (NRAEnvSelect (NRAEnvEither f2 e2) (NRAEnvUnop OpBag n2))
+                               (NRAEnvConst (dnat Z0))))
+               d3)
+            n2))
+      n1.
+
+  (* The operands of the shared template are field reads of the
+     environment, [Env.s1#] and [Env.s2#], which ignore ID.  Without the
+     extra guard (neither n1a nor n2a is such a read) the output of
+     tbool3_share_fun would match its own guard again, and every further
+     pass of the optimizer would wrap another AppEnv layer around the
+     same expression. *)
+  Definition nraenv_is_env_dot {fruntime:foreign_runtime} (p:nraenv) : bool :=
+    match p with NRAEnvUnop (OpDot _) NRAEnvEnv => true | _ => false end.
+
+  Definition tbool3_share_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID d1)
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f1 e1) (NRAEnvUnop OpBag n1b))
+                                 (NRAEnvConst (dnat Z0)))))
+              n2b)
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID d2)
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f2 e2) (NRAEnvUnop OpBag n2c))
+                                 (NRAEnvConst (dnat Z0))))
+                 d3)
+              n2d))
+        n1c =>
+      if (equiv_decb n1a n1b && equiv_decb n1a n1c
+          && equiv_decb n2a n2b && equiv_decb n2a n2c && equiv_decb n2a n2d
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a
+          && nraenv_ignores_env_fun f1 && nraenv_ignores_env_fun e1 && nraenv_ignores_env_fun d1
+          && nraenv_ignores_env_fun f2 && nraenv_ignores_env_fun e2 && nraenv_ignores_env_fun d2
+          && nraenv_ignores_env_fun d3
+          && negb (nraenv_is_env_dot n1a) && negb (nraenv_is_env_dot n2a)
+          && (match b with OpAnd | OpOr => true | _ => false end))%bool
+      then
+        NRAEnvAppEnv
+          (nraenv_bool3_template b f1 e1 d1 f2 e2 d2 d3
+                          (NRAEnvUnop (OpDot "s1#") NRAEnvEnv)
+                          (NRAEnvUnop (OpDot "s2#") NRAEnvEnv))
+          (NRAEnvBinop OpRecConcat
+                       (NRAEnvUnop (OpRec "s1#") n1a)
+                       (NRAEnvUnop (OpRec "s2#") n2a))
+      else p
+    | _ => p
+    end.
+
+  Lemma tbool3_share_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tbool3_share_fun p.
+  Proof.
+    assert (Hrefl: forall q:nraenv, q ⇒ₓ q)
+      by (intros q; unfold tnraenv_rewrites_to; auto).
+    unfold tbool3_share_fun.
+    repeat match goal with
+           | |- tnraenv_rewrites_to _ (match ?t with _ => _ end) =>
+             lazymatch type of t with
+             | bool => fail
+             | _ => destruct t; try apply Hrefl
+             end
+           end.
+    all: try (match goal with
+              | |- _ ⇒ₓ (if ?c then _ else _) =>
+                destruct c eqn:Hc; [|apply Hrefl]
+              end).
+    repeat match type of Hc with
+           | (_ && _)%bool = true =>
+             apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+           end.
+    assert (Heq: forall a a':nraenv, equiv_decb a a' = true -> a = a').
+    { intros a a' H. unfold equiv_decb in H.
+      destruct (equiv_dec a a') as [e|e]; [exact e|discriminate]. }
+    repeat match goal with
+           | H : equiv_decb _ _ = true |- _ => apply Heq in H; subst
+           end.
+    assert (Hb: b = OpAnd \/ b = OpOr)
+      by (destruct b; simpl in *; try discriminate; auto).
+    apply tbool3_share_arrow; try exact Hb;
+      first [ apply nraenv_ignores_id_nraenv_core_eq; apply nraenv_ignores_id_eq; assumption
+            | apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption ].
+  Qed.
+
+  Definition tbool3_share_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "share/bool3" (* name *)
+         "Evaluates the operands of SQL's three-valued AND/OR once, in the environment" (* description *)
+         "tbool3_share_fun" (* lemma name *)
+         tbool3_share_fun (* lemma *).
+
+  Definition tbool3_share_step_correct {model:basic_model}
+    := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
+
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3016,6 +3154,7 @@ destruct p1; simpl; try reflexivity.
         ; tcount_over_flat_map_either_nil_app_singleton_step
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
+        ; tbool3_share_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3116,6 +3255,7 @@ destruct p1; simpl; try reflexivity.
         ; tcount_over_flat_map_either_nil_app_singleton_step_correct
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
+        ; tbool3_share_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
@@ -3363,7 +3503,8 @@ destruct p1; simpl; try reflexivity.
   Qed.
 
     Definition default_nraenv_optim_phases {fruntime:foreign_runtime} :=
-      ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
+      ("[nraenv] share"%string,[optim_step_name tbool3_share_step],5)
+        :: ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
         :: ("[nraenv] tail"%string,nraenv_default_tail_optim_list,15)
         :: nil.
 
