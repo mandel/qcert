@@ -3056,6 +3056,87 @@ destruct p1; simpl; try reflexivity.
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
 
 
+  (* share/null-binop: the laws are null_binop_share (NRAEnvRewrite.v) and
+     tnull_binop_share_arrow (TNRAEnvRewrite.v), see there for the
+     explanation of the template. null_app is NullApp on nraenv:
+     NullApp f a = (Either f (Right ID)) ◯ a. *)
+
+  Definition null_app {fruntime:foreign_runtime} (f a:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither f (NRAEnvUnop OpRight NRAEnvID)) a.
+
+  (* Whitelist of the operators for which the law holds with types (it is
+     the one of the core law). *)
+
+  Definition tnull_binop_share_whitelist {fruntime:foreign_runtime} (b:binary_op) : bool :=
+    null_binop_share_whitelist b.
+
+  Definition tnull_binop_share_target {fruntime:foreign_runtime} (b:binary_op) (n1 n2:nraenv) : nraenv :=
+    null_app
+      (NRAEnvAppEnv
+         (null_app (NRAEnvUnop OpLeft (NRAEnvBinop b (NRAEnvUnop (OpDot "l") NRAEnvEnv) NRAEnvID))
+                   (NRAEnvUnop (OpDot "r") NRAEnvEnv))
+         (NRAEnvBinop OpRecConcat (NRAEnvUnop (OpRec "l") NRAEnvID) (NRAEnvUnop (OpRec "r") n2)))
+      n1.
+
+  Definition tnull_binop_share_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvUnop OpRight NRAEnvID))
+              n2b)
+           (NRAEnvUnop OpRight NRAEnvID))
+        n1b =>
+      if (equiv_decb n1a n1b && equiv_decb n2a n2b
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a
+          && tnull_binop_share_whitelist b)%bool
+      then tnull_binop_share_target b n1a n2a
+      else p
+    | _ => p
+    end.
+
+  Lemma tnull_binop_share_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tnull_binop_share_fun p.
+  Proof.
+    unfold tnull_binop_share_fun.
+    repeat (match goal with
+            | [ |- context [match ?q with _ => _ end] ] => is_var q; destruct q
+            end; try reflexivity).
+    match goal with
+    | [ |- context [if ?c then _ else _] ] => case_eq c; intros E; try reflexivity
+    end.
+    apply andb_prop in E; destruct E as [E E5].
+    apply andb_prop in E; destruct E as [E E4].
+    apply andb_prop in E; destruct E as [E E3].
+    apply andb_prop in E; destruct E as [E1 E2].
+    unfold equiv_decb in E1, E2.
+    destruct (equiv_dec _ _) as [e1| ]; try discriminate.
+    destruct (equiv_dec _ _) as [e2| ]; try discriminate.
+    unfold equiv, complement in e1, e2. subst.
+    rewrite <- nraenv_ignores_id_eq in E3, E4.
+    apply (tnull_binop_share_arrow b _ _ E5).
+    - apply nraenv_ignores_id_nraenv_core_eq; assumption.
+    - apply nraenv_ignores_id_nraenv_core_eq; assumption.
+  Qed.
+
+  Definition tnull_binop_share_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "share/null-binop" (* name *)
+         "Evaluates the operands of a nullable binary operation once" (* description *)
+         "tnull_binop_share_fun" (* lemma name *)
+         tnull_binop_share_fun (* lemma *).
+
+  Definition tnull_binop_share_step_correct {model:basic_model}
+    := mkOptimizerStepModel tnull_binop_share_step tnull_binop_share_fun_correctness.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3155,6 +3236,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
         ; tbool3_share_step
+        ; tnull_binop_share_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3256,6 +3338,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
+        ; tnull_binop_share_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
@@ -3503,7 +3586,7 @@ destruct p1; simpl; try reflexivity.
   Qed.
 
     Definition default_nraenv_optim_phases {fruntime:foreign_runtime} :=
-      ("[nraenv] share"%string,[optim_step_name tbool3_share_step],5)
+      ("[nraenv] share"%string,[optim_step_name tbool3_share_step; optim_step_name tnull_binop_share_step],5)
         :: ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
         :: ("[nraenv] tail"%string,nraenv_default_tail_optim_list,15)
         :: nil.
