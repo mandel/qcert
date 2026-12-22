@@ -712,6 +712,44 @@ Section NNRCOptimizer.
        | _ => e
        end.
 
+  Lemma tinline_let_nodup_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tinline_let_nodup_fun e).
+  Proof.
+    tprove_correctness e.
+    apply tlet_inline_arrow.
+  Qed.
+
+    Definition tinline_let_nodup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let inline nodup" (* name *)
+         "Inline let statements heuristically deemed suitable for inlining, without copying a record whose fields are not small" (* description *)
+         "tinline_let_nodup_fun" (* lemma name *)
+         tinline_let_nodup_fun (* lemma *).
+
+  Definition tinline_let_nodup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tinline_let_nodup_step tinline_let_nodup_fun_correctness.
+
+  (* The variant inlines only where tinline_let_fun does. *)
+  Lemma should_inline_small_nodup_small {fruntime:foreign_runtime} (e:nnrc) :
+    should_inline_small_nodup e = true -> should_inline_small e = true.
+  Proof.
+    induction e; simpl; trivial;
+      [ destruct b; trivial; destruct e1; trivial; destruct u; trivial;
+        destruct e2; trivial; destruct u; trivial
+      | rewrite !Bool.andb_true_iff; intros [? ?]; auto ].
+  Qed.
+
+  Lemma tinline_let_nodup_fun_inlines_less {fruntime:foreign_runtime} (e:nnrc) :
+    tinline_let_nodup_fun e = e \/ tinline_let_nodup_fun e = tinline_let_fun e.
+  Proof.
+    destruct e; simpl; auto.
+    unfold should_inline_nodup, should_inline.
+    destruct (should_inline_small_nodup e1) eqn:Hsmall; simpl.
+    - rewrite (should_inline_small_nodup_small _ Hsmall); simpl; auto.
+    - destruct (should_inline_few_occurences v e2); simpl; auto.
+      rewrite Bool.orb_true_r; auto.
+  Qed.
+
   (* push map through either and if *)
   (* Java equivalent: NnrcOptimizer.[same] *)
     Definition tfor_over_if_nil_fun  {fruntime:foreign_runtime}(e:nnrc)
@@ -1221,6 +1259,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tinline_let_nodup_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1255,6 +1294,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tinline_let_nodup_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
