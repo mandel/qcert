@@ -669,6 +669,49 @@ Section NNRCOptimizer.
     := mkOptimizerStepModel tinline_let_step tinline_let_fun_correctness.
 
 
+  (* let inline, without copying a computation.
+
+     should_inline_small takes any [a: e1] ⊕ [b: e2] for small, whatever e1
+     and e2 are, so tinline_let_fun copies a record whose fields hold whole
+     computations to each use of the variable.  The translation of an
+     NRAEnv environment application, q1 ◯ₑ ([a: n1] ⊕ [b: n2]), is such a
+     let: inlining it evaluates n1 and n2 once per field read, and the term
+     grows until the cost function rejects the whole phase.
+
+     This variant inlines such a record only when its two fields are
+     small, where a field read of a small expression counts as small. *)
+  Fixpoint should_inline_small_field {fruntime:foreign_runtime} (from:nnrc)
+    := match from with
+       | NNRCVar _
+       | NNRCConst _ => true
+       | NNRCUnop (OpDot _) e => should_inline_small_field e
+       | NNRCUnop u e => is_small_unop u && should_inline_small_field e
+       | _ => false
+       end.
+
+  Fixpoint should_inline_small_nodup {fruntime:foreign_runtime} (from:nnrc)
+    := match from with
+       | NNRCVar _
+       | NNRCConst _ => true
+       | NNRCUnop u e => is_small_unop u && should_inline_small_nodup e
+       | NNRCBinop OpRecConcat (NNRCUnop (OpRec _) e1) (NNRCUnop (OpRec _) e2) =>
+         should_inline_small_field e1 && should_inline_small_field e2
+       | _ => false
+       end.
+
+  Definition should_inline_nodup {fruntime:foreign_runtime} (x:var) (from to:nnrc)
+    := should_inline_small_nodup from
+       || should_inline_few_occurences x to.
+
+  Definition tinline_let_nodup_fun  {fruntime:foreign_runtime}(e:nnrc)
+    := match e with
+       | NNRCLet x e1 e2 =>
+         if should_inline_nodup x e1 e2
+         then nnrc_subst (unshadow_simpl (nnrc_free_vars e1) e2) x e1
+         else e
+       | _ => e
+       end.
+
   (* push map through either and if *)
   (* Java equivalent: NnrcOptimizer.[same] *)
     Definition tfor_over_if_nil_fun  {fruntime:foreign_runtime}(e:nnrc)
