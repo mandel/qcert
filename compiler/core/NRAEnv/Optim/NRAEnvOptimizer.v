@@ -3056,6 +3056,52 @@ destruct p1; simpl; try reflexivity.
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
 
 
+  (* app-env/app body, without copying a computation.
+
+     tappenv_over_app_fun turns (p1 ◯ p2) ◯ₑ p3 into (p1 ◯ₑ p3) ◯ (p2 ◯ₑ p3)
+     whenever p3 ignores ID, which evaluates p3 twice.  When p3 binds shared
+     operands in the environment (share/bool3, or the comparison template of
+     SQLToNRACert, [a#: n1] ⊕ [b#: n2]), this copies them back at every
+     level, and the plan grows until the cost function of the phase rejects
+     all of its rewrites.
+
+     This variant pushes the environment only where nothing is computed
+     twice: into p2 alone when p1 ignores the environment, into p1 alone
+     when p2 ignores it, and into both only when p3 is cheap, that is, made
+     of ID, Env, constants, table reads, record, bag, left and right
+     constructors and field reads. *)
+  Definition unary_op_is_cheap {fruntime:foreign_runtime} (u:unary_op) : bool :=
+    match u with
+    | OpIdentity | OpRec _ | OpDot _ | OpBag | OpLeft | OpRight => true
+    | _ => false
+    end.
+
+  Fixpoint nraenv_is_cheap {fruntime:foreign_runtime} (p:nraenv) : bool :=
+    match p with
+    | NRAEnvID => true
+    | NRAEnvEnv => true
+    | NRAEnvConst _ => true
+    | NRAEnvGetConstant _ => true
+    | NRAEnvUnop u p1 => (unary_op_is_cheap u && nraenv_is_cheap p1)%bool
+    | NRAEnvBinop OpRecConcat p1 p2 => (nraenv_is_cheap p1 && nraenv_is_cheap p2)%bool
+    | _ => false
+    end.
+
+  Definition tappenv_over_app_nodup_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvAppEnv (NRAEnvApp p1 p2) p3 =>
+      if (nraenv_ignores_env_fun p1) then
+        NRAEnvApp p1 (NRAEnvAppEnv p2 p3)
+      else if (nraenv_ignores_id_fun p3) then
+        if (nraenv_ignores_env_fun p2) then
+          NRAEnvApp (NRAEnvAppEnv p1 p3) p2
+        else if (nraenv_is_cheap p3) then
+          NRAEnvApp (NRAEnvAppEnv p1 p3) (NRAEnvAppEnv p2 p3)
+        else p
+      else p
+    | _ => p
+    end.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
