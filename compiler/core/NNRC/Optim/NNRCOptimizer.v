@@ -1145,6 +1145,26 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* either on a field path: in the branches, the path is a known left or right value.
+
+     either x.a (xl → el) (xr → er): in el, x.a is left xl, and in er it is
+     right xr. Replacing it there lets the eithers that el and er make on the
+     same path be resolved. The replacement stops under a binder of x, xl or xr. *)
+  Definition teither_scrutinee_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither p xl el xr er =>
+      match nnrc_dot_path_root p with
+      | Some v =>
+        NNRCEither p
+                   xl (if string_dec v xl then el
+                       else nnrc_replace p (NNRCUnop OpLeft (NNRCVar xl)) (v::xl::nil) el)
+                   xr (if string_dec v xr then er
+                       else nnrc_replace p (NNRCUnop OpRight (NNRCVar xr)) (v::xr::nil) er)
+      | None => e
+      end
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [

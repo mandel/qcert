@@ -506,6 +506,50 @@ Section NNRCRewrite.
     repeat match_destr.
   Qed.
 
+  (** Replacing an expression by another one.
+
+      [nnrc_replace p p' avoid e] is [e] in which the occurrences of [p] are
+      replaced by [p'], except under a binder of a variable of [avoid]: when
+      [avoid] holds the free variables of [p] and [p'], both keep their
+      meaning at every place where the replacement is made. The argument of a
+      group-by is left alone. *)
+  Fixpoint nnrc_replace (p p':nnrc) (avoid:list var) (e:nnrc) : nnrc :=
+    if nnrc_eqdec e p
+    then p'
+    else
+      match e with
+      | NNRCGetConstant _ => e
+      | NNRCVar _ => e
+      | NNRCConst _ => e
+      | NNRCBinop b e1 e2 =>
+        NNRCBinop b (nnrc_replace p p' avoid e1) (nnrc_replace p p' avoid e2)
+      | NNRCUnop u e1 =>
+        NNRCUnop u (nnrc_replace p p' avoid e1)
+      | NNRCLet x e1 e2 =>
+        NNRCLet x (nnrc_replace p p' avoid e1)
+                (if in_dec string_dec x avoid then e2 else nnrc_replace p p' avoid e2)
+      | NNRCFor x e1 e2 =>
+        NNRCFor x (nnrc_replace p p' avoid e1)
+                (if in_dec string_dec x avoid then e2 else nnrc_replace p p' avoid e2)
+      | NNRCIf e1 e2 e3 =>
+        NNRCIf (nnrc_replace p p' avoid e1)
+               (nnrc_replace p p' avoid e2)
+               (nnrc_replace p p' avoid e3)
+      | NNRCEither ed xl el xr er =>
+        NNRCEither (nnrc_replace p p' avoid ed)
+                   xl (if in_dec string_dec xl avoid then el else nnrc_replace p p' avoid el)
+                   xr (if in_dec string_dec xr avoid then er else nnrc_replace p p' avoid er)
+      | NNRCGroupBy _ _ _ => e
+      end.
+
+  (** The variable at the root of a field path [x.a₁...aₙ], with [n ≥ 1]. *)
+  Fixpoint nnrc_dot_path_root (e:nnrc) : option var :=
+    match e with
+    | NNRCUnop (OpDot _) (NNRCVar v) => Some v
+    | NNRCUnop (OpDot _) e1 => nnrc_dot_path_root e1
+    | _ => None
+    end.
+
   Lemma nnrcunop_over_if op e1 e2 e3:
     nnrc_eq (NNRCUnop op (NNRCIf e1 e2 e3))
                 (NNRCIf e1 (NNRCUnop op e2) (NNRCUnop op e3)).
