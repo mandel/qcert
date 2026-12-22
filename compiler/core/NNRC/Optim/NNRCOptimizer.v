@@ -1145,6 +1145,22 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* either on a value whose constructor is known.
+
+     NNRCEither on a constant left or right, or on an explicit OpLeft or
+     OpRight, takes one branch: it is a let of the payload.  The NRAEnv
+     optimizer has these rules (either/dleft, either/dright, either/left,
+     either/right); NNRC did not, although the translation from NRAEnv and
+     the inlining of lets produce such terms. *)
+  Definition teither_known_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither (NNRCConst (dleft d)) xl el xr er => NNRCLet xl (NNRCConst d) el
+    | NNRCEither (NNRCConst (dright d)) xl el xr er => NNRCLet xr (NNRCConst d) er
+    | NNRCEither (NNRCUnop OpLeft e1) xl el xr er => NNRCLet xl e1 el
+    | NNRCEither (NNRCUnop OpRight e1) xl el xr er => NNRCLet xr e1 er
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
