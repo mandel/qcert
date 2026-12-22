@@ -506,6 +506,42 @@ Section NNRCRewrite.
     repeat match_destr.
   Qed.
 
+  (** [either left e₁ (xl → el) (xr → er) ≡ let xl := e₁ in el] *)
+  Lemma either_left_let e1 xl el xr er :
+    nnrc_eq (NNRCEither (NNRCUnop OpLeft e1) xl el xr er)
+            (NNRCLet xl e1 el).
+  Proof.
+    red; simpl; intros.
+    unfold nnrc_eval; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); reflexivity.
+  Qed.
+
+  (** [either right e₁ (xl → el) (xr → er) ≡ let xr := e₁ in er] *)
+  Lemma either_right_let e1 xl el xr er :
+    nnrc_eq (NNRCEither (NNRCUnop OpRight e1) xl el xr er)
+            (NNRCLet xr e1 er).
+  Proof.
+    red; simpl; intros.
+    unfold nnrc_eval; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); reflexivity.
+  Qed.
+
+  (** [either (dleft d) (xl → el) (xr → er) ≡ let xl := d in el] *)
+  Lemma either_const_left_let d xl el xr er :
+    nnrc_eq (NNRCEither (NNRCConst (dleft d)) xl el xr er)
+            (NNRCLet xl (NNRCConst d) el).
+  Proof.
+    red; simpl; intros; reflexivity.
+  Qed.
+
+  (** [either (dright d) (xl → el) (xr → er) ≡ let xr := d in er] *)
+  Lemma either_const_right_let d xl el xr er :
+    nnrc_eq (NNRCEither (NNRCConst (dright d)) xl el xr er)
+            (NNRCLet xr (NNRCConst d) er).
+  Proof.
+    red; simpl; intros; reflexivity.
+  Qed.
+
   Lemma nnrcunop_over_if op e1 e2 e3:
     nnrc_eq (NNRCUnop op (NNRCIf e1 e2 e3))
                 (NNRCIf e1 (NNRCUnop op e2) (NNRCUnop op e3)).

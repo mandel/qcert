@@ -1161,6 +1161,36 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma teither_known_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_known_fun e).
+  Proof.
+    tprove_correctness e.
+    - apply teither_const_left_let_arrow.
+    - apply teither_const_right_let_arrow.
+    - apply teither_left_let_arrow.
+    - apply teither_right_let_arrow.
+  Qed.
+
+  Lemma teither_known_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_known_fun e).
+  Proof.
+    tprove_correctness e.
+    - apply either_const_left_let.
+    - apply either_const_right_let.
+    - apply either_left_let.
+    - apply either_right_let.
+  Qed.
+
+  Definition teither_known_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/known" (* name *)
+         "Take the branch of an either whose scrutinee is a constant left or right, or an explicit left or right" (* description *)
+         "teither_known_fun" (* lemma name *)
+         teither_known_fun (* lemma *).
+
+  Definition teither_known_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_known_step teither_known_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1194,6 +1224,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; teither_known_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1228,6 +1259,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; teither_known_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
