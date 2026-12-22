@@ -1894,6 +1894,88 @@ This is the first operation that
        end.
 
   
+  (* Field lookup in a tree of record constructions (OpRecConcat nodes over
+     OpRec leaves).  The result is Some (Some q) when field a is built from q
+     (the rightmost definition wins, as in OpRecConcat), Some None when the
+     tree has no field a, and None when p is not such a tree. *)
+
+  Fixpoint nraenv_core_rec_tree_dot (a:string) (p:nraenv_core) : option (option nraenv_core) :=
+    match p with
+    | cNRAEnvUnop (OpRec b) q =>
+      if string_dec a b then Some (Some q) else Some None
+    | cNRAEnvBinop OpRecConcat p1 p2 =>
+      match nraenv_core_rec_tree_dot a p1, nraenv_core_rec_tree_dot a p2 with
+      | Some _, Some (Some q) => Some (Some q)
+      | Some r1, Some None => Some r1
+      | _, _ => None
+      end
+    | _ => None
+    end.
+
+  Lemma nraenv_core_rec_tree_dot_eval (a:string) (p:nraenv_core) o :
+    nraenv_core_rec_tree_dot a p = Some o ->
+    forall h c env x d,
+      nraenv_core_eval h c p env x = Some d ->
+      exists r,
+        d = drec r /\
+        match o with
+        | Some q => exists v, nraenv_core_eval h c q env x = Some v /\ edot r a = Some v
+        | None => edot r a = None
+        end.
+  Proof.
+    revert o.
+    induction p; simpl; intros o Ho h c env x dr Hd; try discriminate.
+    - destruct b; try discriminate.
+      destruct (nraenv_core_rec_tree_dot a p1) as [o1| ]; try discriminate.
+      destruct (nraenv_core_rec_tree_dot a p2) as [o2| ]; try discriminate.
+      destruct (nraenv_core_eval h c p1 env x) as [d1| ] eqn:E1; simpl in Hd; try discriminate.
+      destruct (nraenv_core_eval h c p2 env x) as [d2| ] eqn:E2; simpl in Hd; try discriminate.
+      destruct (IHp1 _ eq_refl _ _ _ _ _ E1) as [r1 [? H1]]; subst d1.
+      destruct (IHp2 _ eq_refl _ _ _ _ _ E2) as [r2 [? H2]]; subst d2.
+      simpl in Hd; invcs Hd.
+      exists (rec_concat_sort r1 r2); split; [reflexivity| ].
+      unfold edot, rec_concat_sort in *.
+      rewrite assoc_lookupr_drec_sort, (@assoc_lookupr_app string).
+      destruct o2 as [q2| ].
+      + invcs Ho.
+        destruct H2 as [v [Hq Hv]].
+        exists v; split; [exact Hq| ].
+        exact (f_equal (fun y => match y with Some z => Some z | None => assoc_lookupr ODT_eqdec r1 a end) Hv).
+      + invcs Ho.
+        assert (Hr : match assoc_lookupr ODT_eqdec r2 a with Some z => Some z | None => assoc_lookupr ODT_eqdec r1 a end = assoc_lookupr ODT_eqdec r1 a)
+          by exact (f_equal (fun y => match y with Some z => Some z | None => assoc_lookupr ODT_eqdec r1 a end) H2).
+        destruct o as [q1| ].
+        * destruct H1 as [v [Hq Hv]].
+          exists v; split; [exact Hq| ].
+          exact (eq_trans Hr Hv).
+        * exact (eq_trans Hr H1).
+    - destruct u; try discriminate.
+      destruct (nraenv_core_eval h c p env x) as [d1| ] eqn:E1; simpl in Hd; try discriminate.
+      invcs Hd.
+      eexists; split; [reflexivity| ].
+      unfold edot; simpl.
+      destruct (string_dec a s) as [e|e]; inversion Ho; subst o; clear Ho.
+      + exists d1; split; [exact E1| ].
+        destruct (string_eqdec a s); congruence.
+      + destruct (string_eqdec a s); congruence.
+  Qed.
+
+  (* (.. ⊕ [a: q] ⊕ ..).a ≡ q, on inputs where the whole tree evaluates.
+     This is not an equivalence: the left side fails as soon as any field of
+     the tree does. *)
+
+  Lemma dot_over_rec_tree_defined (a:string) (p q:nraenv_core) :
+    nraenv_core_rec_tree_dot a p = Some (Some q) ->
+    forall h c env x d,
+      nraenv_core_eval h c p env x = Some d ->
+      nraenv_core_eval h c (cNRAEnvUnop (OpDot a) p) env x = nraenv_core_eval h c q env x.
+  Proof.
+    intros Ha h c env x d Hd.
+    destruct (nraenv_core_rec_tree_dot_eval a p _ Ha _ _ _ _ _ Hd) as [r [? [v [Hq Hv]]]]; subst d.
+    simpl; rewrite Hd, Hq; simpl.
+    exact Hv.
+  Qed.
+
 End ROptimEnv.
 
 (* begin hide *)

@@ -3093,6 +3093,54 @@ destruct p1; simpl; try reflexivity.
     | _ => p
     end.
 
+  Lemma nraenv_rec_tree_dot_core_all {fruntime:foreign_runtime} (a:string) (p:nraenv) o :
+    nraenv_rec_tree_dot a p = Some o ->
+    nraenv_core_rec_tree_dot a (nraenv_to_nraenv_core p)
+    = Some (lift nraenv_to_nraenv_core o).
+  Proof.
+    revert o.
+    induction p; simpl; intros o Ho; try discriminate.
+    - destruct b; try discriminate.
+      destruct (nraenv_rec_tree_dot a p1) as [o1| ]; try discriminate.
+      destruct (nraenv_rec_tree_dot a p2) as [o2| ]; try discriminate.
+      rewrite (IHp1 _ eq_refl), (IHp2 _ eq_refl).
+      destruct o2; simpl; inversion Ho; reflexivity.
+    - destruct u; try discriminate.
+      destruct (string_dec a s); inversion Ho; reflexivity.
+  Qed.
+
+  Lemma nraenv_rec_tree_dot_core {fruntime:foreign_runtime} (a:string) (p q:nraenv) :
+    nraenv_rec_tree_dot a p = Some (Some q) ->
+    nraenv_core_rec_tree_dot a (nraenv_to_nraenv_core p)
+    = Some (Some (nraenv_to_nraenv_core q)).
+  Proof.
+    exact (nraenv_rec_tree_dot_core_all a p (Some q)).
+  Qed.
+
+  Lemma tdot_over_rec_tree_fun_correctness {model:basic_model} (p:nraenv) :
+    p ⇒ₓ tdot_over_rec_tree_fun p.
+  Proof.
+    destruct p; try reflexivity.
+    destruct u; try reflexivity.
+    destruct p; try reflexivity.
+    destruct b; try reflexivity.
+    unfold tdot_over_rec_tree_fun.
+    destruct (nraenv_rec_tree_dot s (NRAEnvBinop OpRecConcat p1 p2))
+      as [[q| ]| ] eqn:E; try reflexivity.
+    apply lift_tnraenv_eq_to_tnraenv_core_eq_l.
+    exact (tdot_over_rec_tree_arrow s _ _ (nraenv_rec_tree_dot_core _ _ _ E)).
+  Qed.
+
+  Definition tdot_over_rec_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "dot/rec tree" (* name *)
+         "Simplifies field lookup of a tree of record constructions" (* description *)
+         "tdot_over_rec_tree_fun" (* lemma name *)
+         tdot_over_rec_tree_fun (* lemma *).
+
+  Definition tdot_over_rec_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tdot_over_rec_tree_step tdot_over_rec_tree_fun_correctness.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3192,6 +3240,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
         ; tbool3_share_step
+        ; tdot_over_rec_tree_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3293,6 +3342,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
+        ; tdot_over_rec_tree_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
