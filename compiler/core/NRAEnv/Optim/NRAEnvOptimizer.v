@@ -3395,7 +3395,7 @@ destruct p1; simpl; try reflexivity.
     [
       optim_step_name tapp_over_app_step
       ; optim_step_name tappenv_over_appenv_step
-      ; optim_step_name tappenv_over_app_step
+      ; optim_step_name tappenv_over_app_nodup_step
       ; optim_step_name tapp_over_appenv_step
       ; optim_step_name tmap_into_id_step
       ; optim_step_name tproduct_singletons_step
@@ -3499,7 +3499,7 @@ destruct p1; simpl; try reflexivity.
       ; optim_step_name tmap_over_flatten_map_step
       ; optim_step_name tapp_over_app_step
       ; optim_step_name tappenv_over_appenv_step
-      ; optim_step_name tappenv_over_app_step
+      ; optim_step_name tappenv_over_app_nodup_step
       ; optim_step_name tapp_over_appenv_step
       ; optim_step_name tmap_into_id_step
       ; optim_step_name tproduct_singletons_step
