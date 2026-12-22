@@ -3056,6 +3056,43 @@ destruct p1; simpl; try reflexivity.
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
 
 
+  (* dot over a tree of record constructions.
+
+     The existing dot/concat/rec steps resolve a field access on
+     q ⊕ [a: q1] and on [a1: q1] ⊕ q, one constructor at a time, and stop on
+     [a: q1] ⊕ ([b: q2] ⊕ [c: q3]), where the field is on the left of a
+     concatenation that is not a single constructor.  SQLToNRACert builds
+     every row this way (a column renaming is a right-nested concatenation
+     of one-field records), so a projection of the first columns of a table
+     keeps the construction of all of them.
+
+     nraenv_rec_tree_dot a p is Some (Some q) when p is a tree of record
+     constructions (OpRecConcat nodes over OpRec leaves) in which field a is
+     built from q (the rightmost one wins, as in OpRecConcat), Some None
+     when p is such a tree without field a, and None otherwise. *)
+  Fixpoint nraenv_rec_tree_dot {fruntime:foreign_runtime} (a:string) (p:nraenv) : option (option nraenv) :=
+    match p with
+    | NRAEnvUnop (OpRec b) q =>
+      if string_dec a b then Some (Some q) else Some None
+    | NRAEnvBinop OpRecConcat p1 p2 =>
+      match nraenv_rec_tree_dot a p1, nraenv_rec_tree_dot a p2 with
+      | Some _, Some (Some q) => Some (Some q)
+      | Some r1, Some None => Some r1
+      | _, _ => None
+      end
+    | _ => None
+    end.
+
+  Definition tdot_over_rec_tree_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvUnop (OpDot a) (NRAEnvBinop OpRecConcat p1 p2) =>
+      match nraenv_rec_tree_dot a (NRAEnvBinop OpRecConcat p1 p2) with
+      | Some (Some q) => q
+      | _ => p
+      end
+    | _ => p
+    end.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
