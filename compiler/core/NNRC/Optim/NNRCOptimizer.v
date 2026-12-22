@@ -1340,7 +1340,7 @@ Section NNRCOptimizer.
     (* Java equivalent: NnrcOptimizer.head_rew_list *)
     Definition nnrc_default_optim_list {fruntime:foreign_runtime} : list string
     := [
-        optim_step_name tinline_let_step
+        optim_step_name tinline_let_nodup_step
         ; optim_step_name tcount_over_flat_for_either_either_nil_step
         ; optim_step_name tcount_over_flat_for_either_if_nil_step
         ; optim_step_name tmerge_concat_to_concat_step
