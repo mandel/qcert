@@ -2339,6 +2339,20 @@ Section TNRAEnvRewrite.
     apply (tnraenv_core_ignores_env_swap p3 H _ _ _ _ _ H8).
   Qed.
     
+  (* (q₁ ◯ q₂) ◯ₑ q ⇒ (q₁ ◯ₑ q) ◯ q₂
+     when q ignores ID and q₂ ignores Env. *)
+
+  Lemma tappenv_over_app_ie_arg_arrow q1 q2 q3 :
+    nraenv_core_ignores_id q3 -> nraenv_core_ignores_env q2 ->
+    cNRAEnvAppEnv (cNRAEnvApp q1 q2) q3 ⇒ cNRAEnvApp (cNRAEnvAppEnv q1 q3) q2.
+  Proof.
+    intros H3 H2.
+    apply (rewrites_typed_with_untyped _ _ (appenv_over_app_ie_arg q1 q2 q3 H3 H2)).
+    intros; nraenv_core_inferer.
+    econstructor; [ apply (tnraenv_core_ignores_env_swap q2 H2 _ _ _ _ _ H1) | ].
+    econstructor; [ apply (tnraenv_core_ignores_id_swap q3 H3 _ _ _ _ _ H4) | exact H9 ].
+  Qed.
+
   (* (q₁ ◯ₑ q₂) ◯ q ⇒ (q₁ ◯ q) ◯ₑ (q₂ ◯ q) *)
   
   Lemma tapp_over_appenv_arrow q q₁ q₂:

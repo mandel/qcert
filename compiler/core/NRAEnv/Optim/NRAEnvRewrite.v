@@ -1342,6 +1342,33 @@ Section ROptimEnv.
     apply nraenv_core_ignores_env_swap; assumption.
   Qed.
 
+  (* (q1 ◯ q2) ◯ₑ q3 ≡ₑ (q1 ◯ₑ q3) ◯ q2
+     when q3 ignores ID and q2 ignores Env. *)
+  Lemma appenv_over_app_ie_arg q1 q2 q3 :
+    nraenv_core_ignores_id q3 -> nraenv_core_ignores_env q2 ->
+    cNRAEnvAppEnv (cNRAEnvApp q1 q2) q3 ≡ₑ cNRAEnvApp (cNRAEnvAppEnv q1 q3) q2.
+  Proof.
+    unfold nraenv_core_eq; intros H3 H2 h c dn_c env dn_env x dn_x; simpl.
+    destruct (h ⊢ₑ q3 @ₑ x ⊣ c;env) as [e | ] eqn:E3; simpl.
+    - rewrite (nraenv_core_ignores_env_swap q2 H2 _ _ e env).
+      destruct (h ⊢ₑ q2 @ₑ x ⊣ c;env) as [y | ]; simpl; trivial.
+      rewrite (nraenv_core_ignores_id_swap q3 H3 _ _ env y x), E3; reflexivity.
+    - destruct (h ⊢ₑ q2 @ₑ x ⊣ c;env) as [y | ]; simpl; trivial.
+      rewrite (nraenv_core_ignores_id_swap q3 H3 _ _ env y x), E3; reflexivity.
+  Qed.
+
+  (* (q1 ◯ q2) ◯ₑ q3 ≡ₑ (q1 ◯ₑ q3) ◯ (q2 ◯ₑ q3) when q3 ignores ID. *)
+  Lemma appenv_over_app q1 q2 q3 :
+    nraenv_core_ignores_id q3 ->
+    cNRAEnvAppEnv (cNRAEnvApp q1 q2) q3 ≡ₑ cNRAEnvApp (cNRAEnvAppEnv q1 q3) (cNRAEnvAppEnv q2 q3).
+  Proof.
+    unfold nraenv_core_eq; intros H3 h c dn_c env dn_env x dn_x; simpl.
+    destruct (h ⊢ₑ q3 @ₑ x ⊣ c;env) as [e | ] eqn:E3; simpl.
+    - destruct (h ⊢ₑ q2 @ₑ x ⊣ c;e) as [y | ]; simpl; trivial.
+      rewrite (nraenv_core_ignores_id_swap q3 H3 _ _ env y x), E3; reflexivity.
+    - destruct (h ⊢ₑ q2 @ₑ x ⊣ c;env); reflexivity.
+  Qed.
+
   Lemma app_over_appenv_over_mapenv p1 p2:
     (((cNRAEnvMapEnv (‵{|ENV|})) ◯ₑ p1) ◯ p2) ≡ₑ
     (((cNRAEnvMapEnv (‵{|ENV|})) ◯ₑ (p1 ◯ p2) )).

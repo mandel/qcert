@@ -3102,6 +3102,52 @@ destruct p1; simpl; try reflexivity.
     | _ => p
     end.
 
+  Lemma tappenv_over_app_nodup_fun_correctness {model:basic_model} (p:nraenv) :
+    p ⇒ₓ tappenv_over_app_nodup_fun p.
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    simpl.
+    case_eq (nraenv_ignores_env_fun p1_1); intros He1.
+    { apply tappenv_over_app_ie_arrow.
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    case_eq (nraenv_ignores_id_fun p2); intros Hi; [ | reflexivity].
+    apply nraenv_ignores_id_eq in Hi; apply nraenv_ignores_id_nraenv_core_eq in Hi.
+    case_eq (nraenv_ignores_env_fun p1_2); intros He2.
+    { apply tappenv_over_app_ie_arg_arrow; [assumption | ].
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    destruct (nraenv_is_cheap p2); [ | reflexivity].
+    apply tappenv_over_app_arrow; assumption.
+  Qed.
+
+  Lemma tappenv_over_app_nodup_fun_untyped_correctness {fruntime:foreign_runtime} (p:nraenv) :
+    nraenv_eq p (tappenv_over_app_nodup_fun p).
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    simpl.
+    case_eq (nraenv_ignores_env_fun p1_1); intros He1.
+    { apply nraenv_eq_nraenv_core_eq. apply appenv_over_app_ie.
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    case_eq (nraenv_ignores_id_fun p2); intros Hi; [ | reflexivity].
+    apply nraenv_ignores_id_eq in Hi; apply nraenv_ignores_id_nraenv_core_eq in Hi.
+    case_eq (nraenv_ignores_env_fun p1_2); intros He2.
+    { apply nraenv_eq_nraenv_core_eq. apply appenv_over_app_ie_arg; [assumption | ].
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    destruct (nraenv_is_cheap p2); [ | reflexivity].
+    apply nraenv_eq_nraenv_core_eq. apply appenv_over_app; assumption.
+  Qed.
+
+  Definition tappenv_over_app_nodup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "app-env/app body nodup" (* name *)
+         "Push environment application through application, without evaluating the environment twice unless it is cheap" (* description *)
+         "tappenv_over_app_nodup_fun" (* lemma name *)
+         tappenv_over_app_nodup_fun (* lemma *).
+
+  Definition tappenv_over_app_nodup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tappenv_over_app_nodup_step tappenv_over_app_nodup_fun_correctness.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3201,6 +3247,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
         ; tbool3_share_step
+        ; tappenv_over_app_nodup_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3302,6 +3349,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
+        ; tappenv_over_app_nodup_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
