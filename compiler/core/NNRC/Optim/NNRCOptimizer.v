@@ -1165,6 +1165,44 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma teither_scrutinee_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_scrutinee_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (nnrc_dot_path_root e1) as [w| ] eqn:Hroot; try reflexivity.
+    destruct (string_dec w v) as [? | nl]; destruct (string_dec w v0) as [? | nr].
+    - reflexivity.
+    - apply (teither_scrutinee_right_arrow e1 w); trivial.
+    - apply (teither_scrutinee_left_arrow e1 w); trivial.
+    - eapply tnnrc_rewrites_to_trans.
+      + apply (teither_scrutinee_left_arrow e1 w); trivial.
+      + apply (teither_scrutinee_right_arrow e1 w); trivial.
+  Qed.
+
+  Lemma teither_scrutinee_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_scrutinee_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (nnrc_dot_path_root e1) as [w| ] eqn:Hroot; try reflexivity.
+    destruct (string_dec w v) as [? | nl]; destruct (string_dec w v0) as [? | nr].
+    - reflexivity.
+    - apply (either_scrutinee_right e1 w); trivial.
+    - apply (either_scrutinee_left e1 w); trivial.
+    - etransitivity.
+      + apply (either_scrutinee_left e1 w); trivial.
+      + apply (either_scrutinee_right e1 w); trivial.
+  Qed.
+
+  Definition teither_scrutinee_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/scrutinee" (* name *)
+         "In the branches of an either on a field path, replace the path by the left or right value it is known to be" (* description *)
+         "teither_scrutinee_fun" (* lemma name *)
+         teither_scrutinee_fun (* lemma *).
+
+  Definition teither_scrutinee_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_scrutinee_step teither_scrutinee_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1198,6 +1236,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; teither_scrutinee_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1232,6 +1271,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; teither_scrutinee_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
