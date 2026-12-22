@@ -289,6 +289,43 @@ Section TNRAEnvRewrite.
     nraenv_core_inferer.
   Qed.
 
+  (* The source of null_binop_share never typechecks for the whitelisted
+     operators: its second operand null_app ID n2 has an Either type, so
+     the law holds vacuously with types. *)
+  Lemma tnull_binop_share_untyped b n2 τc τenv τin τout :
+    null_binop_share_whitelist b = true ->
+    ~ (cNRAEnvBinop b cNRAEnvID (null_app_core cNRAEnvID n2)) ▷ τin >=> τout ⊣ τc;τenv.
+  Proof.
+    intros W T. unfold null_app_core in T.
+    inversion T; subst; clear T.
+    inversion H7; subst; clear H7.
+    inversion H8; subst; clear H8.
+    inversion H9; subst; clear H9.
+    inversion H4; subst; clear H4.
+    destruct b; try discriminate W; inversion H2.
+  Qed.
+
+  Lemma tnull_binop_share_arrow b n1 n2 :
+    null_binop_share_whitelist b = true ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    null_binop_share_source b n1 n2 ⇒ null_binop_share_target b n1 n2.
+  Proof.
+    intros W H1 H2.
+    apply (rewrites_typed_with_untyped _ _ (null_binop_share b n1 n2 H1 H2)).
+    intros τc τenv τin τout T.
+    exfalso. revert T.
+    unfold null_binop_share_source, null_app_core.
+    intro T.
+    repeat match goal with
+      | H : nraenv_core_type _ (cNRAEnvApp _ _) _ _ _ |- _ => inversion H; subst; clear H
+      | H : nraenv_core_type _ (cNRAEnvEither _ _) _ _ _ |- _ => inversion H; subst; clear H
+      | H : nraenv_core_type _ (cNRAEnvUnop OpLeft _) _ _ _ |- _ => inversion H; subst; clear H
+      end.
+    eapply tnull_binop_share_untyped; [ eassumption | ].
+    unfold null_app_core.
+    eassumption.
+  Qed.
+
   Lemma teither_app_over_aright_arrow q₁ q₂ q :
     (cNRAEnvEither q₁ q₂) ◯ (cNRAEnvUnop OpRight q) ⇒ q₂ ◯ q.
   Proof.
@@ -3236,6 +3273,53 @@ Section TNRAEnvRewrite.
       nraenv_core_inferer.
       invcs H2.
       trivial.
+  Qed.
+
+  (* The untyped law bool3_share (NRAEnvRewrite.v) holds for every binary
+     operator b, but the typed one is restricted to b = OpAnd and
+     b = OpOr.  The reason is that a rewrite (⇒) also requires the
+     right-hand side to be typed whenever the left-hand side is.  For a
+     generic b this fails: the copies of n1 are typed independently and may
+     get different types, while Env.s1# has a single type.  For OpAnd and
+     OpOr, however, the template is never well-typed in Q*cert (the second
+     operand of b is (Either ID (Right ID)) applied to n2, of type
+     Either _ _, where OpAnd and OpOr require Bool), so the source never
+     typechecks and the typed law is vacuous. *)
+
+  Lemma tbool3_share_arrow
+        (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv_core) :
+    (b = OpAnd \/ b = OpOr) ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    nraenv_core_ignores_env f1 -> nraenv_core_ignores_env e1 -> nraenv_core_ignores_env d1 ->
+    nraenv_core_ignores_env f2 -> nraenv_core_ignores_env e2 -> nraenv_core_ignores_env d2 ->
+    nraenv_core_ignores_env d3 ->
+    bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2
+    ⇒ cNRAEnvAppEnv
+         (bool3_template b f1 e1 d1 f2 e2 d2 d3
+                         (cNRAEnvUnop (OpDot "s1#") cNRAEnvEnv)
+                         (cNRAEnvUnop (OpDot "s2#") cNRAEnvEnv))
+         (cNRAEnvBinop OpRecConcat
+                       (cNRAEnvUnop (OpRec "s1#") n1)
+                       (cNRAEnvUnop (OpRec "s2#") n2)).
+  Proof.
+    intros Hb Hn1 Hn2 Hf1 He1 Hd1 Hf2 He2 Hd2 Hd3.
+    apply rewrites_typed_with_untyped.
+    - apply bool3_share; assumption.
+    - intros τc τenv τin τout Hty. exfalso.
+      unfold bool3_template in Hty.
+      inversion Hty; subst; clear Hty.
+      destruct Hb; subst.
+      all: repeat match goal with
+                  | H : nraenv_core_type _ ?op _ _ _ |- _ =>
+                    lazymatch op with
+                    | cNRAEnvEither _ _ => inversion H; subst; clear H
+                    | cNRAEnvApp _ _ => inversion H; subst; clear H
+                    | cNRAEnvUnop _ _ => inversion H; subst; clear H
+                    | cNRAEnvBinop _ _ _ => inversion H; subst; clear H
+                    | cNRAEnvID => inversion H; subst; clear H
+                    end
+                  end.
+      all: inversion H14; subst; inversion H19.
   Qed.
 
   (* σ⟨ q ⟩(q₁ ⋃ q₂) ⇒ σ⟨ q ⟩(q₁) ⋃ σ⟨ q ⟩(q₂) *)
