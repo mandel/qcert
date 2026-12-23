@@ -694,6 +694,66 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** Pushing a loop into the tree of the body of an inner loop.
+
+      [nnrc_for_tree_push b x e3] is [b], a tree of [if], [either] and [let]
+      expressions that compute a collection, in which each leaf [u] is
+      replaced by [for x in u do e3]. A singleton leaf [{e}] gives
+      [{ let x = e in e3 }] and the empty bag stays the empty bag. *)
+  Fixpoint nnrc_for_tree_push (b:nnrc) (x:var) (e3:nnrc) : nnrc :=
+    match b with
+    | NNRCUnop OpBag e => NNRCUnop OpBag (NNRCLet x e e3)
+    | NNRCConst (dcoll nil) => NNRCConst (dcoll nil)
+    | NNRCIf c a1 a2 =>
+      NNRCIf c (nnrc_for_tree_push a1 x e3) (nnrc_for_tree_push a2 x e3)
+    | NNRCEither s y a1 z a2 =>
+      NNRCEither s y (nnrc_for_tree_push a1 x e3) z (nnrc_for_tree_push a2 x e3)
+    | NNRCLet y e a => NNRCLet y e (nnrc_for_tree_push a x e3)
+    | u => NNRCFor x u e3
+    end.
+
+  (** All the leaves of the tree are singletons or the empty bag. *)
+  Fixpoint nnrc_for_tree_bags (b:nnrc) : bool :=
+    match b with
+    | NNRCUnop OpBag _ => true
+    | NNRCConst (dcoll nil) => true
+    | NNRCIf _ a1 a2
+    | NNRCEither _ _ a1 _ a2 => nnrc_for_tree_bags a1 && nnrc_for_tree_bags a2
+    | NNRCLet _ _ a => nnrc_for_tree_bags a
+    | _ => false
+    end.
+
+  (** The number of singleton leaves of the tree, that is, the number of
+      copies of [e3] that [nnrc_for_tree_push] makes on such a tree. *)
+  Fixpoint nnrc_for_tree_leaves (b:nnrc) : nat :=
+    match b with
+    | NNRCUnop OpBag _ => 1
+    | NNRCIf _ a1 a2
+    | NNRCEither _ _ a1 _ a2 => nnrc_for_tree_leaves a1 + nnrc_for_tree_leaves a2
+    | NNRCLet _ _ a => nnrc_for_tree_leaves a
+    | _ => 0
+    end.
+
+  (** The variables bound above the leaves of the tree. *)
+  Fixpoint nnrc_for_tree_binders (b:nnrc) : list var :=
+    match b with
+    | NNRCIf _ a1 a2 => nnrc_for_tree_binders a1 ++ nnrc_for_tree_binders a2
+    | NNRCEither _ y a1 z a2 =>
+      y :: z :: nnrc_for_tree_binders a1 ++ nnrc_for_tree_binders a2
+    | NNRCLet y _ a => y :: nnrc_for_tree_binders a
+    | _ => nil
+    end.
+
+  (** Expressions that are cheap to copy. *)
+  Definition nnrc_for_tree_small (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _
+    | NNRCConst _
+    | NNRCUnop _ (NNRCVar _)
+    | NNRCUnop _ (NNRCConst _) => true
+    | _ => false
+    end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

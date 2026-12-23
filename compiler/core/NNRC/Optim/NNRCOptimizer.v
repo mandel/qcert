@@ -1145,6 +1145,28 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* for on a flattened for whose body is a tree of if/either/let with
+     singleton or empty leaves: the outer loop is pushed to the leaves.
+
+     for x in flatten (for y in t do if c then {r} else {}) do e3
+     is flatten (for y in t do if c then {let x = r in e3} else {}).
+
+     Neither y nor a variable bound in the tree may be free in e3 (other
+     than x), and e3 is copied only if it is small. *)
+  Definition tfor_flatten_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3 =>
+      if nnrc_for_tree_bags b
+         && (Nat.leb (nnrc_for_tree_leaves b) 1 || nnrc_for_tree_small e3)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))
+                              then true else false)
+                    (y :: nnrc_for_tree_binders b))
+      then NNRCUnop OpFlatten (NNRCFor y e1 (nnrc_for_tree_push b x e3))
+      else e
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
