@@ -1149,7 +1149,8 @@ Section NNRCOptimizer.
   (* let of a record that is only read field by field: one let per field.
 
      let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
-     let x$f1 = v1 in … let x$fn = vn in body[x.fi := x$fi]. *)
+     let x1 = v1 in … let xn = vn in body[x.fi := xi],
+     where x1 … xn are new names derived from x. *)
   Definition tlet_rec_fields_fun {fruntime:foreign_runtime} (e:nnrc) :=
     match e with
     | NNRCLet x t body =>

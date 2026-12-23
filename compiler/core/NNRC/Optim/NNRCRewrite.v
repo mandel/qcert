@@ -711,13 +711,16 @@ Section NNRCRewrite.
     | _ => None
     end.
 
-  (** A variable for each field, distinct from each other and from [avoid]. *)
+  (** A variable for each field, distinct from each other and from [avoid].
+
+      The names are built from [x] only: field names are arbitrary strings,
+      which may not be usable in a variable name of the generated code. *)
   Fixpoint let_rec_fields_names (x:var) (avoid:list var) (fields:list string)
     : list (string * var) :=
     match fields with
     | nil => nil
     | f :: rest =>
-      let v := fresh_var_from "$" (x ++ "$" ++ f) avoid in
+      let v := fresh_var_from "$" x avoid in
       (f, v) :: let_rec_fields_names x (v :: avoid) rest
     end.
 
@@ -793,7 +796,7 @@ Section NNRCRewrite.
   Proof.
     revert avoid; induction fields as [|f rest IH]; intros avoid; simpl.
     - exists nil; simpl; repeat split; auto using NoDup_nil.
-    - set (w := fresh_var_from "$" (x ++ "$" ++ f) avoid).
+    - set (w := fresh_var_from "$" x avoid).
       destruct (IH (w :: avoid)) as [vs [E [L [ND F]]]].
       exists (w :: vs); cbn [length combine]; rewrite L; repeat split; [ f_equal; exact E | | ].
       + constructor; trivial.
