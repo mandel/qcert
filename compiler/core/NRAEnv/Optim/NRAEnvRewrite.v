@@ -185,6 +185,74 @@ Section ROptimEnv.
     destruct o; reflexivity.
   Qed.
 
+  (* SQLToNRACert translates an arithmetic operator on nullable operands
+     (NRAEnvNullBinOp, jsql/term/TnullFTN.v) into a term that evaluates
+     each operand twice, so a + a + … + a with n terms grows as 2^n
+     (dbcert, DECISIONS D36). The operands are re-evaluated with a
+     different input but the same environment: when they ignore their
+     input, they can be evaluated once, into a record that becomes the
+     environment of the term, which reads them with Env.s1# and Env.s2#.
+
+     null_binop_share_source b x1 x2 is NRAEnvNullBinOp b n1 n2 for
+     x1 = n1 and x2 = n2 (with NRAEnvNullApp unfolded):
+       NullApp (NullApp (NullApp (Left (ID b NullApp ID x2)) x1) x2) x1
+     where NullApp f a = (Either f (Right ID)) ◯ a. *)
+
+  Definition null_app_core (f a:nraenv_core) : nraenv_core :=
+    cNRAEnvApp (cNRAEnvEither f (cNRAEnvUnop OpRight cNRAEnvID)) a.
+
+  (* The rewrite is only sound with types for the operators whose second
+     operand has a non-Either type; in fact the source is then never
+     well-typed (the second operand null_app ID n2 has an Either type),
+     hence the whitelist. *)
+
+  Definition null_binop_share_whitelist (b:binary_op) : bool :=
+    match b with
+    | OpAnd | OpOr | OpLt | OpLe | OpStringConcat
+    | OpNatBinary _ | OpFloatBinary _ | OpFloatCompare _ => true
+    | _ => false
+    end.
+
+  Definition null_binop_share_source (b:binary_op) (n1 n2:nraenv_core) : nraenv_core :=
+    null_app_core
+      (null_app_core
+         (null_app_core
+            (cNRAEnvUnop OpLeft (cNRAEnvBinop b cNRAEnvID (null_app_core cNRAEnvID n2)))
+            n1)
+         n2)
+      n1.
+
+  Definition null_binop_share_target (b:binary_op) (n1 n2:nraenv_core) : nraenv_core :=
+    null_app_core
+      (cNRAEnvAppEnv
+         (null_app_core (cNRAEnvUnop OpLeft (cNRAEnvBinop b (cNRAEnvUnop (OpDot "l") cNRAEnvEnv) cNRAEnvID))
+                        (cNRAEnvUnop (OpDot "r") cNRAEnvEnv))
+         (cNRAEnvBinop OpRecConcat (cNRAEnvUnop (OpRec "l") cNRAEnvID) (cNRAEnvUnop (OpRec "r") n2)))
+      n1.
+
+  (* null_app (null_app (null_app (Left (Binop b ID (null_app ID n2))) n1) n2) n1
+       ≡ₑ null_app (AppEnv (null_app (Left (Binop b Env.l ID)) Env.r)
+                           ([l: ID] ⊕ [r: n2])) n1
+     when n1 and n2 ignore ID. n1 is evaluated once, then n2 (only when n1 is
+     not null), both into the environment of the inner term. *)
+
+  Lemma null_binop_share b n1 n2 :
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    null_binop_share_source b n1 n2 ≡ₑ null_binop_share_target b n1 n2.
+  Proof.
+    intros H1 H2 h c dn_c env dn_env x dn_x.
+    unfold null_binop_share_source, null_binop_share_target, null_app_core; simpl.
+    pose proof (fun y => nraenv_core_ignores_id_swap _ H1 h c env y x) as S1.
+    destruct (nraenv_core_eval h c n1 env x) as [v1| ] eqn:E1;
+      simpl; try reflexivity.
+    destruct v1; simpl; try reflexivity.
+    destruct (nraenv_core_eval h c n2 env v1) as [v2| ] eqn:E2;
+      simpl; try reflexivity.
+    destruct v2; simpl; try reflexivity.
+    rewrite S1; simpl; rewrite E2; simpl.
+    reflexivity.
+  Qed.
+
   (* ♯flatten({ ♯flatten( p ) }) ≡ ♯flatten( p ) *)
   
   Lemma envflatten_coll_flatten p:
