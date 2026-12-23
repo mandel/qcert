@@ -754,6 +754,193 @@ Section NNRCRewrite.
     | _ => false
     end.
 
+  (** The check of the variables made by the optimizer. *)
+  Lemma nnrc_for_tree_binders_fresh (vars fv:list var) :
+    existsb (fun v => if in_dec string_dec v fv then true else false) vars = false ->
+    forall v, In v vars -> ~ In v fv.
+  Proof.
+    intros Hex v Hv isin.
+    assert (E: existsb (fun v => if in_dec string_dec v fv then true else false) vars = true).
+    { apply existsb_exists; exists v; split; trivial.
+      destruct (in_dec string_dec v fv); tauto. }
+    congruence.
+  Qed.
+
+  (** Mapping [F] over the flattening of the results of [g] is flattening the
+      mapping of [F] over each result of [g]. Both fail together. *)
+  Lemma nnrc_for_tree_flatten_map (g F:data -> option data) (l:list data) :
+    match lift_map g l with
+    | Some r => match oflatten r with Some m => lift dcoll (lift_map F m) | None => None end
+    | None => None
+    end =
+    match lift_map (fun d => match g d with
+                             | Some (dcoll m) => lift dcoll (lift_map F m)
+                             | _ => None
+                             end) l with
+    | Some r => lift dcoll (oflatten r)
+    | None => None
+    end.
+  Proof.
+    assert (Happ: forall m1 m2 : list data,
+               lift_map F (m1 ++ m2) =
+               match lift_map F m1 with
+               | Some r1 => lift (fun r2 => r1 ++ r2) (lift_map F m2)
+               | None => None
+               end).
+    { intros m1 m2; induction m1 as [| d m1 IH]; simpl.
+      - destruct (lift_map F m2); reflexivity.
+      - destruct (F d); trivial.
+        rewrite IH.
+        destruct (lift_map F m1); simpl; trivial.
+        destruct (lift_map F m2); reflexivity. }
+    assert (Hcons: forall d r,
+               oflatten (d :: r) =
+               match d with
+               | dcoll m => lift (fun m' => m ++ m') (oflatten r)
+               | _ => None
+               end).
+    { intros d r; destruct d; reflexivity. }
+    induction l as [| a l IH]; simpl; trivial.
+    destruct (g a) as [d| ]; trivial.
+    destruct (lift_map g l) as [r| ]; simpl lift; cbv iota beta.
+    - rewrite Hcons.
+      destruct d as [| | | | |m| | | | | ]; trivial.
+      destruct (oflatten r) as [m'| ]; simpl.
+      + rewrite Happ.
+        destruct (lift_map F m) as [fm| ]; simpl; trivial.
+        destruct (lift_map _ l) as [rs| ]; simpl in *.
+        * rewrite Hcons.
+          destruct (lift_map F m') as [fm'| ]; destruct (oflatten rs);
+            simpl in *; congruence.
+        * destruct (lift_map F m') as [fm'| ]; simpl in *; congruence.
+      + destruct (lift_map F m) as [fm| ]; simpl; trivial.
+        destruct (lift_map _ l) as [rs| ]; simpl in *; trivial.
+        rewrite Hcons.
+        destruct (oflatten rs); simpl in *; congruence.
+    - destruct d as [| | | | |m| | | | | ]; trivial.
+      destruct (lift_map F m) as [fm| ]; simpl; trivial.
+      destruct (lift_map _ l) as [rs| ]; simpl in *; trivial.
+      rewrite Hcons.
+      destruct (oflatten rs); simpl in *; congruence.
+  Qed.
+
+  (** [push b x e3] evaluates [b] and maps [e3] over the collection it
+      returns, when no variable bound above the leaves of [b] is free in [e3]
+      (other than [x]). *)
+  Lemma nnrc_for_tree_push_eval h cenv env b x e3 :
+    (forall v, In v (nnrc_for_tree_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    @nnrc_eval _ h cenv env (nnrc_for_tree_push b x e3) =
+    match @nnrc_eval _ h cenv env b with
+    | Some (dcoll l) =>
+      lift dcoll (lift_map (fun d => @nnrc_eval _ h cenv ((x,d)::env) e3) l)
+    | _ => None
+    end.
+  Proof.
+    intros Hfresh.
+    assert (Hdrop: forall y d' d env,
+               ~ In y (remove string_dec x (nnrc_free_vars e3)) ->
+               @nnrc_eval _ h cenv ((x,d)::(y,d')::env) e3 =
+               @nnrc_eval _ h cenv ((x,d)::env) e3).
+    { intros y d' d env0 nin.
+      unfold nnrc_eval.
+      apply nnrc_core_eval_lookup_equiv_on.
+      rewrite <- nnrc_to_nnrc_base_free_vars_same.
+      intros z inz; simpl.
+      destruct (string_eqdec z x); trivial.
+      destruct (string_eqdec z y); trivial.
+      elim nin.
+      apply in_in_remove; unfold equiv, complement in *; subst; auto. }
+    revert env Hfresh.
+    unfold nnrc_eval in *.
+    induction b; intros env Hfresh; try reflexivity.
+    - (* const *)
+      destruct d; try reflexivity.
+      destruct l; reflexivity.
+    - (* unop *)
+      destruct u; try reflexivity.
+      simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b)) as [d| ]; trivial.
+      simpl.
+      destruct (nnrc_core_eval h cenv ((x, d) :: env) (nnrc_to_nnrc_base e3)) eqn:E3;
+        simpl; unfold var in *; unfold olift; rewrite E3; reflexivity.
+    - (* let *)
+      simpl in *.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b1)) as [d| ]; trivial.
+      rewrite IHb2 by (intros; apply Hfresh; auto).
+      destruct (nnrc_core_eval h cenv ((v, d) :: env) (nnrc_to_nnrc_base b2)) as [d0| ]; trivial.
+      destruct d0; trivial.
+      f_equal; apply lift_map_ext; intros.
+      apply Hdrop; apply Hfresh; auto.
+    - (* if *)
+      simpl in *.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b1)) as [d| ]; trivial.
+      destruct d; trivial.
+      destruct b.
+      + apply IHb2; intros; apply Hfresh; apply in_or_app; auto.
+      + apply IHb3; intros; apply Hfresh; apply in_or_app; auto.
+    - (* either *)
+      simpl in *.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b1)) as [d| ]; trivial.
+      destruct d as [| | | | | | | d| d| | ]; trivial.
+      + rewrite IHb2 by (intros; apply Hfresh; right; right; apply in_or_app; auto).
+        destruct (nnrc_core_eval h cenv ((v, d) :: env) (nnrc_to_nnrc_base b2)) as [d0| ]; trivial.
+        destruct d0; trivial.
+        f_equal; apply lift_map_ext; intros.
+        apply Hdrop; apply Hfresh; auto.
+      + rewrite IHb3 by (intros; apply Hfresh; right; right; apply in_or_app; auto).
+        destruct (nnrc_core_eval h cenv ((v0, d) :: env) (nnrc_to_nnrc_base b3)) as [d0| ]; trivial.
+        destruct d0; trivial.
+        f_equal; apply lift_map_ext; intros.
+        apply Hdrop; apply Hfresh; right; auto.
+  Qed.
+
+  (** [for x in flatten (for y in e1 do b) do e3 ≡
+       flatten (for y in e1 do push b x e3)], for every [b], when neither [y]
+      nor a variable bound above the leaves of [b] is free in [e3] (other than
+      [x]). *)
+  Lemma nnrc_for_tree_push_eq x y e1 b e3 :
+    (forall v, In v (y :: nnrc_for_tree_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    nnrc_eq (NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3)
+            (NNRCUnop OpFlatten (NNRCFor y e1 (nnrc_for_tree_push b x e3))).
+  Proof.
+    intros Hfresh h cenv env _ _.
+    assert (Hbody: forall d,
+               @nnrc_eval _ h cenv ((y,d)::env) (nnrc_for_tree_push b x e3) =
+               match @nnrc_eval _ h cenv ((y,d)::env) b with
+               | Some (dcoll l) =>
+                 lift dcoll (lift_map (fun d => @nnrc_eval _ h cenv ((x,d)::env) e3) l)
+               | _ => None
+               end).
+    { intros d.
+      rewrite nnrc_for_tree_push_eval by (intros; apply Hfresh; right; trivial).
+      destruct (@nnrc_eval _ h cenv ((y,d)::env) b) as [d0| ]; trivial.
+      destruct d0; trivial.
+      f_equal; apply lift_map_ext; intros d' _.
+      unfold nnrc_eval.
+      apply nnrc_core_eval_lookup_equiv_on.
+      rewrite <- nnrc_to_nnrc_base_free_vars_same.
+      intros z inz; simpl.
+      destruct (string_eqdec z x); trivial.
+      destruct (string_eqdec z y); trivial.
+      elim (Hfresh y (or_introl eq_refl)).
+      apply in_in_remove; unfold equiv, complement in *; subst; auto. }
+    unfold nnrc_eval in *; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d1| ]; trivial.
+    destruct d1 as [| | | | |l| | | | | ]; trivial.
+    rewrite (lift_map_ext _ _ l (fun d _ => Hbody d)).
+    pose proof (nnrc_for_tree_flatten_map
+                  (fun d => nnrc_core_eval h cenv ((y,d)::env) (nnrc_to_nnrc_base b))
+                  (fun d => nnrc_core_eval h cenv ((x,d)::env) (nnrc_to_nnrc_base e3))
+                  l) as Hmap.
+    destruct (lift_map (fun d => nnrc_core_eval h cenv ((y,d)::env) (nnrc_to_nnrc_base b)) l)
+      as [r| ]; simpl.
+    - destruct (oflatten r) as [m| ]; simpl;
+        destruct (lift_map _ l) as [rs| ]; simpl in *; trivial.
+    - destruct (lift_map _ l) as [rs| ]; simpl in *; trivial.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

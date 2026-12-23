@@ -1167,6 +1167,50 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tfor_flatten_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_flatten_tree_fun e).
+  Proof.
+    destruct e as [ | | | | | |v e2 e3 | | | ]; try reflexivity.
+    destruct e2 as [ | | | |u e2 | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e2 as [ | | | | | |y e1 b | | | ]; try reflexivity.
+    unfold tfor_flatten_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_for_tree_push_arrow.
+    apply nnrc_for_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tfor_flatten_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tfor_flatten_tree_fun e).
+  Proof.
+    destruct e as [ | | | | | |v e2 e3 | | | ]; try reflexivity.
+    destruct e2 as [ | | | |u e2 | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e2 as [ | | | | | |y e1 b | | | ]; try reflexivity.
+    unfold tfor_flatten_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_for_tree_push_eq.
+    apply nnrc_for_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tfor_flatten_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/flatten tree" (* name *)
+         "Push a loop over a flattened loop to the leaves of the body of the inner loop" (* description *)
+         "tfor_flatten_tree_fun" (* lemma name *)
+         tfor_flatten_tree_fun (* lemma *).
+
+  Definition tfor_flatten_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_flatten_tree_step tfor_flatten_tree_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1200,6 +1244,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tfor_flatten_tree_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1234,6 +1279,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tfor_flatten_tree_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
