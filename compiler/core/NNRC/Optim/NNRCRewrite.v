@@ -694,6 +694,65 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** Pushing a test into the tree of its condition.
+
+      A condition that is a tree of [if], [either] and [let] is a test at each
+      of its leaves. [nnrc_if_tree_push t a b] is [t] in which each leaf [l]
+      is replaced by [if l then a else b], a constant leaf picking its branch
+      directly. *)
+  Fixpoint nnrc_if_tree_push (t a b:nnrc) : nnrc :=
+    match t with
+    | NNRCConst (dbool true) => a
+    | NNRCConst (dbool false) => b
+    | NNRCIf c x y => NNRCIf c (nnrc_if_tree_push x a b) (nnrc_if_tree_push y a b)
+    | NNRCEither s xl p xr q =>
+      NNRCEither s xl (nnrc_if_tree_push p a b) xr (nnrc_if_tree_push q a b)
+    | NNRCLet x e p => NNRCLet x e (nnrc_if_tree_push p a b)
+    | l => NNRCIf l a b
+    end.
+
+  (** The number of copies of the then branch and of the else branch that
+      [nnrc_if_tree_push] makes. *)
+  Fixpoint nnrc_if_tree_leaves (t:nnrc) : nat * nat :=
+    match t with
+    | NNRCConst (dbool true) => (1, 0)
+    | NNRCConst (dbool false) => (0, 1)
+    | NNRCIf _ x y
+    | NNRCEither _ _ x _ y =>
+      (fst (nnrc_if_tree_leaves x) + fst (nnrc_if_tree_leaves y),
+       snd (nnrc_if_tree_leaves x) + snd (nnrc_if_tree_leaves y))
+    | NNRCLet _ _ p => nnrc_if_tree_leaves p
+    | _ => (1, 1)
+    end.
+
+  (** The variables bound above the leaves of the tree. *)
+  Fixpoint nnrc_if_tree_binders (t:nnrc) : list var :=
+    match t with
+    | NNRCIf _ x y => nnrc_if_tree_binders x ++ nnrc_if_tree_binders y
+    | NNRCEither _ xl p xr q =>
+      xl :: xr :: nnrc_if_tree_binders p ++ nnrc_if_tree_binders q
+    | NNRCLet x _ p => x :: nnrc_if_tree_binders p
+    | _ => nil
+    end.
+
+  Definition nnrc_if_tree_root (t:nnrc) : bool :=
+    match t with
+    | NNRCIf _ _ _
+    | NNRCEither _ _ _ _ _
+    | NNRCLet _ _ _ => true
+    | _ => false
+    end.
+
+  (** Expressions that are cheap to copy. *)
+  Definition nnrc_if_tree_small (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _
+    | NNRCConst _
+    | NNRCUnop _ (NNRCVar _)
+    | NNRCUnop _ (NNRCConst _) => true
+    | _ => false
+    end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

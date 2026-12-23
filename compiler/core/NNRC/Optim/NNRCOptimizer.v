@@ -1145,6 +1145,29 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* if on a tree of if/either/let: the test is pushed to the leaves of the
+     tree, where a constant leaf picks its branch.
+
+     if (either x (l -> b) (r -> false)) then a else {}
+     is either x (l -> if b then a else {}) (r -> {}).
+
+     No variable bound in the tree may be free in a branch, and a branch is
+     copied only if it is small. *)
+  Definition tif_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCIf t a b =>
+      if nnrc_if_tree_root t
+         && (Nat.leb (fst (nnrc_if_tree_leaves t)) 1 || nnrc_if_tree_small a)
+         && (Nat.leb (snd (nnrc_if_tree_leaves t)) 1 || nnrc_if_tree_small b)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)
+                              then true else false)
+                    (nnrc_if_tree_binders t))
+      then nnrc_if_tree_push t a b
+      else e
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
