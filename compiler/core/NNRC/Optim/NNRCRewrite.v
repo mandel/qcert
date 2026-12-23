@@ -753,6 +753,78 @@ Section NNRCRewrite.
     | _ => false
     end.
 
+  (** A test on a variable that is not bound above the leaves of the tree. *)
+  Lemma nnrc_if_tree_binders_fresh t a b :
+    existsb (fun v => if in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)
+                      then true else false)
+            (nnrc_if_tree_binders t) = false ->
+    forall v, In v (nnrc_if_tree_binders t) ->
+              ~ In v (nnrc_free_vars a) /\ ~ In v (nnrc_free_vars b).
+  Proof.
+    intros Hex v Hv.
+    assert (nin: ~ In v (nnrc_free_vars a ++ nnrc_free_vars b)).
+    { intros isin.
+      assert (E: existsb (fun v => if in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)
+                                   then true else false)
+                         (nnrc_if_tree_binders t) = true).
+      { apply existsb_exists; exists v; split; trivial.
+        destruct (in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)); tauto. }
+      congruence. }
+    split; intros isin; apply nin; apply in_or_app; auto.
+  Qed.
+
+  (** [if t then a else b ≡ push t a b], when no variable bound above the
+      leaves of [t] is free in [a] or in [b]. *)
+  Lemma nnrc_if_tree_push_eq t a b :
+    (forall v, In v (nnrc_if_tree_binders t) ->
+               ~ In v (nnrc_free_vars a) /\ ~ In v (nnrc_free_vars b)) ->
+    nnrc_eq (NNRCIf t a b) (nnrc_if_tree_push t a b).
+  Proof.
+    intros Hfresh h cenv env _ _.
+    revert env Hfresh.
+    assert (Hdrop: forall x d env e,
+               ~ In x (nnrc_free_vars e) ->
+               @nnrc_eval _ h cenv ((x,d)::env) e = @nnrc_eval _ h cenv env e).
+    { intros x d env e nin.
+      exact (@nnrc_eval_remove_free_env _ h cenv nil x d env e nin). }
+    unfold nnrc_eval in *.
+    induction t; intros env Hfresh; try reflexivity.
+    - destruct d; try reflexivity.
+      destruct b0; reflexivity.
+    - (* let *)
+      simpl in *.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t1)) as [d| ]; trivial.
+      destruct (Hfresh v (or_introl eq_refl)) as [nina ninb].
+      rewrite <- IHt2 by (intros; apply Hfresh; auto).
+      simpl.
+      rewrite (Hdrop v d env a nina), (Hdrop v d env b ninb).
+      reflexivity.
+    - (* if *)
+      simpl in *.
+      rewrite <- IHt2 by (intros; apply Hfresh; apply in_or_app; auto).
+      rewrite <- IHt3 by (intros; apply Hfresh; apply in_or_app; auto).
+      simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t1)) as [d| ]; trivial.
+      destruct d; trivial.
+      destruct b0; reflexivity.
+    - (* either *)
+      simpl in *.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t1)) as [d| ]; trivial.
+      destruct d as [| | | | | | | d| d| | ]; trivial.
+      + destruct (Hfresh v (or_introl eq_refl)) as [nina ninb].
+        rewrite <- IHt2
+          by (intros; apply Hfresh; right; right; apply in_or_app; auto).
+        simpl.
+        rewrite (Hdrop v d env a nina), (Hdrop v d env b ninb).
+        reflexivity.
+      + destruct (Hfresh v0 (or_intror (or_introl eq_refl))) as [nina ninb].
+        rewrite <- IHt3
+          by (intros; apply Hfresh; right; right; apply in_or_app; auto).
+        simpl.
+        rewrite (Hdrop v0 d env a nina), (Hdrop v0 d env b ninb).
+        reflexivity.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

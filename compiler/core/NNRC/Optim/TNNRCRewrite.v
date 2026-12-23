@@ -1392,6 +1392,74 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (** Pushing a test into the tree of its condition keeps the type. *)
+  Lemma nnrc_if_tree_push_type τcenv t a b :
+    (forall v, In v (nnrc_if_tree_binders t) ->
+               ~ In v (nnrc_free_vars a) /\ ~ In v (nnrc_free_vars b)) ->
+    forall τenv τ,
+      nnrc_type τcenv τenv (NNRCIf t a b) τ ->
+      nnrc_type τcenv τenv (nnrc_if_tree_push t a b) τ.
+  Proof.
+    assert (Hadd: forall x t τenv e τ,
+               ~ In x (nnrc_free_vars e) ->
+               nnrc_type τcenv τenv e τ ->
+               nnrc_type τcenv ((x,t)::τenv) e τ).
+    { intros x t0 τenv e τ nin Ht.
+      apply (@nnrc_type_remove_free_env _ τcenv nil x t0 τenv e τ nin); exact Ht. }
+    unfold nnrc_type in *.
+    induction t; intros Hfresh τenv τ Ht; try exact Ht.
+    - destruct d; try exact Ht.
+      destruct b0; simpl in *; inversion Ht; subst; assumption.
+    - (* let *)
+      simpl in *; inversion Ht; subst.
+      match goal with
+      | H : nnrc_core_type _ _ (NNRCLet _ _ _) _ |- _ => inversion H; subst
+      end.
+      destruct (Hfresh v (or_introl eq_refl)) as [nina ninb].
+      econstructor; [eassumption| ].
+      apply IHt2.
+      + intros; apply Hfresh; auto.
+      + simpl; constructor; [assumption| | ]; apply Hadd; assumption.
+    - (* if *)
+      simpl in *; inversion Ht; subst.
+      match goal with
+      | H : nnrc_core_type _ _ (NNRCIf _ _ _) _ |- _ => inversion H; subst
+      end.
+      constructor; [assumption| | ].
+      + apply IHt2.
+        * intros; apply Hfresh; apply in_or_app; auto.
+        * simpl; constructor; assumption.
+      + apply IHt3.
+        * intros; apply Hfresh; apply in_or_app; auto.
+        * simpl; constructor; assumption.
+    - (* either *)
+      simpl in *; inversion Ht; subst.
+      match goal with
+      | H : nnrc_core_type _ _ (NNRCEither _ _ _ _ _) _ |- _ => inversion H; subst
+      end.
+      destruct (Hfresh v (or_introl eq_refl)) as [ninal ninbl].
+      destruct (Hfresh v0 (or_intror (or_introl eq_refl))) as [ninar ninbr].
+      econstructor; [eassumption| | ].
+      + apply IHt2.
+        * intros; apply Hfresh; right; right; apply in_or_app; auto.
+        * simpl; constructor; [assumption| | ]; apply Hadd; assumption.
+      + apply IHt3.
+        * intros; apply Hfresh; right; right; apply in_or_app; auto.
+        * simpl; constructor; [assumption| | ]; apply Hadd; assumption.
+  Qed.
+
+  Lemma tnnrc_if_tree_push_arrow t a b :
+    (forall v, In v (nnrc_if_tree_binders t) ->
+               ~ In v (nnrc_free_vars a) /\ ~ In v (nnrc_free_vars b)) ->
+    tnnrc_rewrites_to (NNRCIf t a b) (nnrc_if_tree_push t a b).
+  Proof.
+    intros Hfresh.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_if_tree_push_eq; trivial.
+    - intros τcenv τenv τout Ht.
+      apply nnrc_if_tree_push_type; trivial.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

@@ -1168,6 +1168,42 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tif_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tif_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_if_tree_push_arrow.
+    apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tif_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tif_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_if_tree_push_eq.
+    apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tif_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/tree" (* name *)
+         "Push a test to the leaves of the if, either and let expressions that compute its condition" (* description *)
+         "tif_tree_fun" (* lemma name *)
+         tif_tree_fun (* lemma *).
+
+  Definition tif_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tif_tree_step tif_tree_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1201,6 +1237,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tif_tree_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1235,6 +1272,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tif_tree_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
