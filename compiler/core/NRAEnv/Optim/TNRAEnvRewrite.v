@@ -3301,6 +3301,51 @@ Section TNRAEnvRewrite.
       all: inversion H14; subst; inversion H19.
   Qed.
 
+  (* For b = OpAnd and b = OpOr the template is never well-typed (see
+     above). *)
+
+  Lemma bool3_template_untypable
+        (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2:nraenv_core)
+        τc τenv τin τout :
+    (b = OpAnd \/ b = OpOr) ->
+    ~ (bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2 ▷ τin >=> τout ⊣ τc; τenv).
+  Proof.
+    intros Hb Hty.
+  unfold bool3_template in Hty.
+  inversion Hty; subst; clear Hty.
+  destruct Hb; subst.
+  all: repeat match goal with
+              | H : nraenv_core_type _ ?op _ _ _ |- _ =>
+                lazymatch op with
+                | cNRAEnvEither _ _ => inversion H; subst; clear H
+                | cNRAEnvApp _ _ => inversion H; subst; clear H
+                | cNRAEnvUnop _ _ => inversion H; subst; clear H
+                | cNRAEnvBinop _ _ _ => inversion H; subst; clear H
+                | cNRAEnvID => inversion H; subst; clear H
+                end
+              end.
+  all: inversion H14; subst; inversion H19.
+  Qed.
+
+  (* Replace the dead Right branch of the template (bool3_dead_right,
+     NRAEnvRewrite.v).  This typed law is vacuous: its source never
+     typechecks for b = OpAnd and b = OpOr.  The untyped law
+     bool3_dead_right is the guarantee. *)
+
+  Lemma tbool3_dead_right_arrow
+        (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2 d:nraenv_core) :
+    (b = OpAnd \/ b = OpOr) ->
+    nraenv_core_ignores_id n2 ->
+    bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2
+    ⇒ bool3_template_dead b f1 e1 d1 f2 e2 d2 d3 n1 n2 d.
+  Proof.
+    intros Hb Hn2.
+    apply rewrites_typed_with_untyped.
+    - apply bool3_dead_right; assumption.
+    - intros τc τenv τin τout Hty. exfalso.
+      eapply bool3_template_untypable; eassumption.
+  Qed.
+
   (* σ⟨ q ⟩(q₁ ⋃ q₂) ⇒ σ⟨ q ⟩(q₁) ⋃ σ⟨ q ⟩(q₂) *)
 
   Lemma tselect_union_distr (q₀ q₁ q₂: nraenv_core) :
