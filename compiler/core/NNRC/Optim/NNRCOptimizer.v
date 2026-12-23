@@ -1171,6 +1171,58 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tlet_rec_fields_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tlet_rec_fields_fun e).
+  Proof.
+    destruct e as [ | | | | |x t body| | | | ]; try reflexivity; simpl.
+    destruct (nnrc_rec_tree_fields t) as [fields| ] eqn:Ht; try reflexivity.
+    destruct (NoDup_dec (map fst fields)) as [ND| ]; try reflexivity.
+    match goal with
+    | |- context [let_rec_fields_names x ?a ?f] =>
+      destruct (let_rec_fields_names_spec x a f) as [vs [E [L [NDvs F]]]]; rewrite E
+    end.
+    rewrite length_map in L.
+    match goal with
+    | |- context [nnrc_dots_to_vars x ?n body] =>
+      destruct (nnrc_dots_to_vars x n body) as [body'| ] eqn:Hdots; try reflexivity
+    end.
+    rewrite let_rec_fields_codomain_combine by (rewrite length_map; trivial).
+    eapply tlet_rec_fields_split; eauto.
+    intros v [<-|inv]; simpl; auto.
+    right; rewrite !in_app_iff in *; tauto.
+  Qed.
+
+  Lemma tlet_rec_fields_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tlet_rec_fields_fun e).
+  Proof.
+    destruct e as [ | | | | |x t body| | | | ]; try reflexivity; simpl.
+    destruct (nnrc_rec_tree_fields t) as [fields| ] eqn:Ht; try reflexivity.
+    destruct (NoDup_dec (map fst fields)) as [ND| ]; try reflexivity.
+    match goal with
+    | |- context [let_rec_fields_names x ?a ?f] =>
+      destruct (let_rec_fields_names_spec x a f) as [vs [E [L [NDvs F]]]]; rewrite E
+    end.
+    rewrite length_map in L.
+    match goal with
+    | |- context [nnrc_dots_to_vars x ?n body] =>
+      destruct (nnrc_dots_to_vars x n body) as [body'| ] eqn:Hdots; try reflexivity
+    end.
+    rewrite let_rec_fields_codomain_combine by (rewrite length_map; trivial).
+    eapply let_rec_fields_split; eauto.
+    intros v [<-|inv]; simpl; auto.
+    right; rewrite !in_app_iff in *; tauto.
+  Qed.
+
+  Definition tlet_rec_fields_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let/rec fields" (* name *)
+         "Replace a let-bound record that is only read field by field by one let per field" (* description *)
+         "tlet_rec_fields_fun" (* lemma name *)
+         tlet_rec_fields_fun (* lemma *).
+
+  Definition tlet_rec_fields_step_correct {model:basic_model}
+    := mkOptimizerStepModel tlet_rec_fields_step tlet_rec_fields_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1204,6 +1256,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tlet_rec_fields_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1238,6 +1291,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tlet_rec_fields_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
