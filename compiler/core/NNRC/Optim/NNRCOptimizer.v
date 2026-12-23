@@ -1167,6 +1167,54 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tflatten_for_flatten_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tflatten_for_flatten_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    destruct e1; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e1; try reflexivity.
+    unfold tflatten_for_flatten_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_flatten_for_flatten_arrow.
+    apply flatten_for_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tflatten_for_flatten_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tflatten_for_flatten_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    destruct e1; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e1; try reflexivity.
+    unfold tflatten_for_flatten_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_flatten_for_flatten.
+    apply flatten_for_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tflatten_for_flatten_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for/flatten" (* name *)
+         "Push a flattened loop over a flattened loop into the body of the inner loop" (* description *)
+         "tflatten_for_flatten_fun" (* lemma name *)
+         tflatten_for_flatten_fun (* lemma *).
+
+  Definition tflatten_for_flatten_step_correct {model:basic_model}
+    := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1200,6 +1248,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tflatten_for_flatten_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1234,6 +1283,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tflatten_for_flatten_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}

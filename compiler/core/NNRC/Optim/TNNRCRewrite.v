@@ -1392,6 +1392,97 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (** A variable that is not free in [e] other than as [x] can be added to the
+      environment below the binding of [x]. *)
+  Lemma nnrc_flatten_for_type_under τcenv τenv x τx v t e τ :
+    ~ In v (remove string_dec x (nnrc_free_vars e)) ->
+    nnrc_type τcenv ((x,τx)::τenv) e τ ->
+    nnrc_type τcenv ((x,τx)::(v,t)::τenv) e τ.
+  Proof.
+    intros nin Ht.
+    destruct (string_dec v x).
+    - subst.
+      apply (@nnrc_type_remove_duplicate_env _ τcenv nil x τx nil t τenv); exact Ht.
+    - apply (@nnrc_type_remove_free_env _ τcenv ((x,τx)::nil) v t τenv); trivial.
+      intros isin; apply nin; apply remove_in_neq; auto.
+  Qed.
+
+  (** Pushing a flattened loop into the tree of a collection keeps the type. *)
+  Lemma nnrc_flatten_for_push_type τcenv x e3 τx τr b :
+    (forall v, In v (flatten_for_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    forall τenv,
+      nnrc_type τcenv ((x,τx)::τenv) e3 (Coll τr) ->
+      nnrc_type τcenv τenv b (Coll τx) ->
+      nnrc_type τcenv τenv (flatten_for_push b x e3) (Coll τr).
+  Proof.
+    assert (Hleaf: forall u τenv,
+               nnrc_type τcenv ((x,τx)::τenv) e3 (Coll τr) ->
+               nnrc_type τcenv τenv u (Coll τx) ->
+               nnrc_type τcenv τenv (NNRCUnop OpFlatten (NNRCFor x u e3)) (Coll τr)).
+    { intros u τenv He3 Hu.
+      unfold nnrc_type in *; simpl in *.
+      econstructor; [apply type_OpFlatten| ].
+      econstructor; eassumption. }
+    induction b; intros Hfresh τenv He3 Hb;
+      try exact (Hleaf _ _ He3 Hb).
+    - (* constant: the empty bag, or a leaf *)
+      destruct d; try exact (Hleaf _ _ He3 Hb).
+      destruct l; try exact (Hleaf _ _ He3 Hb).
+      unfold nnrc_type in *; simpl in *; inversion Hb; subst.
+      constructor.
+      apply dtcoll; apply Forall_nil.
+    - (* let *)
+      unfold nnrc_type in Hb; simpl in Hb; inversion Hb; subst.
+      unfold nnrc_type; simpl.
+      econstructor; [eassumption| ].
+      apply IHb2; trivial.
+      + intros; apply Hfresh; simpl; auto.
+      + apply nnrc_flatten_for_type_under; trivial; apply Hfresh; simpl; auto.
+    - (* if *)
+      unfold nnrc_type in Hb; simpl in Hb; inversion Hb; subst.
+      unfold nnrc_type; simpl.
+      constructor; [assumption| | ].
+      + apply IHb2; trivial.
+        intros; apply Hfresh; simpl; apply in_or_app; auto.
+      + apply IHb3; trivial.
+        intros; apply Hfresh; simpl; apply in_or_app; auto.
+    - (* either *)
+      unfold nnrc_type in Hb; simpl in Hb; inversion Hb; subst.
+      unfold nnrc_type; simpl.
+      econstructor; [eassumption| | ].
+      + apply IHb2; trivial.
+        * intros; apply Hfresh; simpl; right; right; apply in_or_app; auto.
+        * apply nnrc_flatten_for_type_under; trivial; apply Hfresh; simpl; auto.
+      + apply IHb3; trivial.
+        * intros; apply Hfresh; simpl; right; right; apply in_or_app; auto.
+        * apply nnrc_flatten_for_type_under; trivial; apply Hfresh; simpl; auto.
+  Qed.
+
+  (* ♯flatten({ e3 | x ∈ ♯flatten({ b | y ∈ e1 }) })
+       ⇒ ♯flatten({ push b x e3 | y ∈ e1 }) *)
+  Lemma tnnrc_flatten_for_flatten_arrow x y e1 b e3 :
+    (forall v, In v (y :: flatten_for_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    tnnrc_rewrites_to
+      (NNRCUnop OpFlatten (NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3))
+      (NNRCUnop OpFlatten (NNRCFor y e1 (flatten_for_push b x e3))).
+  Proof.
+    intros Hfresh.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_flatten_for_flatten; trivial.
+    - intros τcenv τenv τout Ht.
+      unfold nnrc_type in Ht; simpl in Ht.
+      nnrc_core_inverter.
+      unfold nnrc_type; simpl.
+      econstructor; [apply type_OpFlatten| ].
+      econstructor; [eassumption| ].
+      eapply nnrc_flatten_for_push_type.
+      + intros; apply Hfresh; simpl; auto.
+      + apply nnrc_flatten_for_type_under; [apply Hfresh; simpl; auto| eassumption].
+      + assumption.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

@@ -740,6 +740,214 @@ Section NNRCRewrite.
     | _ => false
     end.
 
+  (** A variable that is not free in [e] other than as [x] does not change the
+      value of [e] below the binding of [x]. *)
+  Lemma flatten_for_eval_under h cenv env (x v:var) (z d:data) (e:nnrc) :
+    ~ In v (remove string_dec x (nnrc_free_vars e)) ->
+    @nnrc_core_eval _ h cenv ((x,z)::(v,d)::env) (nnrc_to_nnrc_base e)
+    = @nnrc_core_eval _ h cenv ((x,z)::env) (nnrc_to_nnrc_base e).
+  Proof.
+    intros nin.
+    apply nnrc_core_eval_lookup_equiv_on.
+    rewrite <- nnrc_to_nnrc_base_free_vars_same.
+    red; simpl; intros w isin.
+    destruct (string_eqdec w x); trivial.
+    destruct (string_eqdec w v); trivial.
+    unfold Equivalence.equiv in *; subst.
+    elim nin.
+    apply remove_in_neq; auto.
+  Qed.
+
+  Lemma flatten_for_lift_flat_map_app {A B} (f:A -> option (list B)) l1 l2 :
+    lift_flat_map f (l1 ++ l2)
+    = olift (fun r1 => lift (fun r2 => r1 ++ r2) (lift_flat_map f l2))
+            (lift_flat_map f l1).
+  Proof.
+    induction l1; simpl.
+    - destruct (lift_flat_map f l2); reflexivity.
+    - destruct (f a); trivial.
+      rewrite IHl1.
+      destruct (lift_flat_map f l1); simpl; trivial.
+      destruct (lift_flat_map f l2); simpl; trivial.
+      rewrite app_assoc; reflexivity.
+  Qed.
+
+  Lemma flatten_for_lift_flat_map_assoc {A B C}
+        (f:B -> option (list C)) (g:A -> option (list B)) l :
+    olift (lift_flat_map f) (lift_flat_map g l)
+    = lift_flat_map (fun a => olift (lift_flat_map f) (g a)) l.
+  Proof.
+    induction l; simpl; trivial.
+    destruct (g a) as [r| ]; simpl; trivial.
+    rewrite <- IHl.
+    destruct (lift_flat_map g l) as [rl| ]; simpl.
+    - apply flatten_for_lift_flat_map_app.
+    - destruct (lift_flat_map f r); reflexivity.
+  Qed.
+
+  Lemma flatten_for_oflatten_lift_map (f:data -> option data) l :
+    olift oflatten (lift_map f l)
+    = lift_flat_map (fun d => match f d with
+                              | Some (dcoll r) => Some r
+                              | _ => None
+                              end) l.
+  Proof.
+    induction l; simpl; trivial.
+    destruct (f a) as [d| ]; trivial.
+    rewrite <- IHl.
+    destruct (lift_map f l) as [rl| ]; simpl.
+    - destruct d; reflexivity.
+    - destruct d; reflexivity.
+  Qed.
+
+  (** The value of [flatten { e3 | x in v }], given the value [v] of the
+      collection. *)
+  Definition flatten_for_iter h cenv env (x:var) (e3:nnrc) (v:option data) : option data :=
+    match v with
+    | Some (dcoll l) =>
+      lift dcoll
+           (lift_flat_map
+              (fun z => match @nnrc_core_eval _ h cenv ((x,z)::env) (nnrc_to_nnrc_base e3) with
+                        | Some (dcoll r) => Some r
+                        | _ => None
+                        end) l)
+    | _ => None
+    end.
+
+  Lemma flatten_for_leaf_eval h cenv env (x:var) (u e3:nnrc) :
+    @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base (NNRCUnop OpFlatten (NNRCFor x u e3)))
+    = flatten_for_iter h cenv env x e3
+                       (@nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base u)).
+  Proof.
+    simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base u)) as [d| ]; trivial.
+    destruct d; trivial; simpl.
+    rewrite <- flatten_for_oflatten_lift_map.
+    destruct (lift_map
+                (fun d1 : data => nnrc_core_eval h cenv ((x, d1) :: env) (nnrc_to_nnrc_base e3)) l);
+      reflexivity.
+  Qed.
+
+  (** Evaluating [flatten_for_push b x e3] evaluates [b], then iterates [e3]
+      over the result. *)
+  Lemma flatten_for_push_eval h cenv b x e3 :
+    (forall v, In v (flatten_for_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    forall env,
+      @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base (flatten_for_push b x e3))
+      = flatten_for_iter h cenv env x e3
+                         (@nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base b)).
+  Proof.
+    induction b; intros Hfresh env;
+      try exact (flatten_for_leaf_eval h cenv env x _ e3).
+    - (* constant: the empty bag, or a leaf *)
+      destruct d; try exact (flatten_for_leaf_eval h cenv env x _ e3).
+      destruct l; try exact (flatten_for_leaf_eval h cenv env x _ e3).
+      reflexivity.
+    - (* let *)
+      simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b1)) as [d| ]; trivial.
+      rewrite IHb2 by (intros; apply Hfresh; simpl; auto).
+      unfold flatten_for_iter.
+      destruct (nnrc_core_eval h cenv ((v, d) :: env) (nnrc_to_nnrc_base b2)) as [r| ]; trivial.
+      destruct r; trivial.
+      f_equal.
+      apply lift_flat_map_ext; intros z _.
+      rewrite (flatten_for_eval_under h cenv env x v z d e3)
+        by (apply Hfresh; simpl; auto).
+      reflexivity.
+    - (* if *)
+      simpl.
+      rewrite IHb2 by (intros; apply Hfresh; simpl; apply in_or_app; auto).
+      rewrite IHb3 by (intros; apply Hfresh; simpl; apply in_or_app; auto).
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b1)) as [d| ]; trivial.
+      destruct d; trivial.
+      destruct b; reflexivity.
+    - (* either *)
+      simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b1)) as [d| ]; trivial.
+      destruct d as [| | | | | | | d| d| | ]; trivial.
+      + rewrite IHb2
+          by (intros; apply Hfresh; simpl; right; right; apply in_or_app; auto).
+        unfold flatten_for_iter.
+        destruct (nnrc_core_eval h cenv ((v, d) :: env) (nnrc_to_nnrc_base b2)) as [r| ]; trivial.
+        destruct r; trivial.
+        f_equal.
+        apply lift_flat_map_ext; intros z _.
+        rewrite (flatten_for_eval_under h cenv env x v z d e3)
+          by (apply Hfresh; simpl; auto).
+        reflexivity.
+      + rewrite IHb3
+          by (intros; apply Hfresh; simpl; right; right; apply in_or_app; auto).
+        unfold flatten_for_iter.
+        destruct (nnrc_core_eval h cenv ((v0, d) :: env) (nnrc_to_nnrc_base b3)) as [r| ]; trivial.
+        destruct r; trivial.
+        f_equal.
+        apply lift_flat_map_ext; intros z _.
+        rewrite (flatten_for_eval_under h cenv env x v0 z d e3)
+          by (apply Hfresh; simpl; auto).
+        reflexivity.
+  Qed.
+
+  Lemma flatten_for_binders_fresh y x b e3 :
+    existsb (fun v => if in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))
+                      then true else false)
+            (y :: flatten_for_binders b) = false ->
+    forall v, In v (y :: flatten_for_binders b) ->
+              ~ In v (remove string_dec x (nnrc_free_vars e3)).
+  Proof.
+    intros Hex v Hv isin.
+    assert (E: existsb (fun v => if in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))
+                                 then true else false)
+                       (y :: flatten_for_binders b) = true).
+    { apply existsb_exists; exists v; split; trivial.
+      destruct (in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))); tauto. }
+    congruence.
+  Qed.
+
+  (** [flatten { e3 | x in flatten { b | y in e1 } }
+       ≡ flatten { push b x e3 | y in e1 }], when neither [y] nor a variable
+      bound above the leaves of [b] is free in [e3] other than as [x]. *)
+  Lemma nnrc_flatten_for_flatten x y e1 b e3 :
+    (forall v, In v (y :: flatten_for_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    nnrc_eq
+      (NNRCUnop OpFlatten (NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3))
+      (NNRCUnop OpFlatten (NNRCFor y e1 (flatten_for_push b x e3))).
+  Proof.
+    intros Hfresh h cenv env _ _.
+    unfold nnrc_eval.
+    rewrite (flatten_for_leaf_eval h cenv env x _ e3).
+    rewrite (flatten_for_leaf_eval h cenv env y e1 b).
+    rewrite (flatten_for_leaf_eval h cenv env y e1 (flatten_for_push b x e3)).
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d| ]; trivial.
+    destruct d; trivial.
+    unfold flatten_for_iter at 2 3.
+    set (g := fun z => match nnrc_core_eval h cenv ((x, z) :: env) (nnrc_to_nnrc_base e3) with
+                       | Some (dcoll r) => Some r
+                       | _ => None
+                       end).
+    set (f := fun z => match nnrc_core_eval h cenv ((y, z) :: env) (nnrc_to_nnrc_base b) with
+                       | Some (dcoll r) => Some r
+                       | _ => None
+                       end).
+    transitivity (lift dcoll (olift (lift_flat_map g) (lift_flat_map f l))).
+    { destruct (lift_flat_map f l); reflexivity. }
+    rewrite flatten_for_lift_flat_map_assoc.
+    f_equal.
+    apply lift_flat_map_ext; intros d _; unfold f.
+    rewrite flatten_for_push_eval by (intros; apply Hfresh; simpl; auto).
+    unfold flatten_for_iter.
+    destruct (nnrc_core_eval h cenv ((y, d) :: env) (nnrc_to_nnrc_base b)) as [r| ]; trivial.
+    destruct r; trivial; simpl.
+    symmetry; erewrite (lift_flat_map_ext _ g l0).
+    - destruct (lift_flat_map g l0); reflexivity.
+    - intros z _; unfold g.
+      rewrite (flatten_for_eval_under h cenv env x y z d e3)
+        by (apply Hfresh; simpl; auto).
+      reflexivity.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
