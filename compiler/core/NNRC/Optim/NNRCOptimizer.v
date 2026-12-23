@@ -1145,6 +1145,17 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* either on a tree of if, either and let with left or right values at the
+     leaves: the either is pushed to the leaves, where it is decided. *)
+  Definition teither_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither t yl e1 yr e2 =>
+      if either_tree_guard t yl e1 yr e2
+      then either_tree_push t yl e1 yr e2
+      else e
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [

@@ -15,6 +15,7 @@
 (* This includes some rewrites/simplification rules for the Nested relational calculus *)
 
 Require Import String.
+Require Import Bool.
 Require Import BinInt.
 Require Import List.
 Require Import ListSet.
@@ -693,6 +694,84 @@ Section NNRCRewrite.
     - destruct (nnrc_core_eval h cenv ((v2, d) :: (v1, a) :: env) (nnrc_to_nnrc_base e3));
         reflexivity.
   Qed.
+
+  (** An either on a tree of [if], [either] and [let] whose leaves are left
+      or right values.
+
+      [either_tree_push t yl e1 yr e2] is [either t (yl -> e1) (yr -> e2)]
+      pushed to the leaves of [t], where the branch is known.  Any other
+      subterm keeps its either. *)
+  Fixpoint either_tree_push (t:nnrc) (yl:var) (e1:nnrc) (yr:var) (e2:nnrc) : nnrc :=
+    match t with
+    | NNRCUnop OpLeft p => NNRCLet yl p e1
+    | NNRCUnop OpRight p => NNRCLet yr p e2
+    | NNRCConst (dleft d) => NNRCLet yl (NNRCConst d) e1
+    | NNRCConst (dright d) => NNRCLet yr (NNRCConst d) e2
+    | NNRCIf c a b =>
+      NNRCIf c (either_tree_push a yl e1 yr e2) (either_tree_push b yl e1 yr e2)
+    | NNRCEither s x a y b =>
+      NNRCEither s x (either_tree_push a yl e1 yr e2) y (either_tree_push b yl e1 yr e2)
+    | NNRCLet x e a => NNRCLet x e (either_tree_push a yl e1 yr e2)
+    | _ => NNRCEither t yl e1 yr e2
+    end.
+
+  (** The number of left and of right leaves of the tree, when all its leaves
+      are left or right values. *)
+  Fixpoint either_tree_leaves (t:nnrc) : option (nat * nat) :=
+    match t with
+    | NNRCUnop OpLeft _ => Some (1, 0)
+    | NNRCUnop OpRight _ => Some (0, 1)
+    | NNRCConst (dleft _) => Some (1, 0)
+    | NNRCConst (dright _) => Some (0, 1)
+    | NNRCIf _ a b
+    | NNRCEither _ _ a _ b =>
+      match either_tree_leaves a, either_tree_leaves b with
+      | Some (al, ar), Some (bl, br) => Some (al + bl, ar + br)
+      | _, _ => None
+      end
+    | NNRCLet _ _ a => either_tree_leaves a
+    | _ => None
+    end.
+
+  (** The variables bound at the tree positions of [t]. *)
+  Fixpoint either_tree_binders (t:nnrc) : list var :=
+    match t with
+    | NNRCIf _ a b => either_tree_binders a ++ either_tree_binders b
+    | NNRCEither _ x a y b => x :: y :: either_tree_binders a ++ either_tree_binders b
+    | NNRCLet x _ a => x :: either_tree_binders a
+    | _ => nil
+    end.
+
+  (** Whether one of the binders [bs] would capture a free variable of the
+      branch [e], which binds [y]. *)
+  Definition either_tree_captures (bs:list var) (y:var) (e:nnrc) : bool :=
+    existsb (fun x => if in_dec string_dec x (remove string_dec y (nnrc_free_vars e))
+                      then true else false) bs.
+
+  Definition either_tree_is_node (t:nnrc) : bool :=
+    match t with
+    | NNRCIf _ _ _ | NNRCEither _ _ _ _ _ | NNRCLet _ _ _ => true
+    | _ => false
+    end.
+
+  (** A branch that may be copied. *)
+  Definition either_tree_copiable (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _ | NNRCConst _ => true
+    | _ => false
+    end.
+
+  (** When the either on [t] is pushed to the leaves of [t]. *)
+  Definition either_tree_guard (t:nnrc) (yl:var) (e1:nnrc) (yr:var) (e2:nnrc) : bool :=
+    either_tree_is_node t &&
+    match either_tree_leaves t with
+    | Some (nl, nr) =>
+      (Nat.leb nl 1 || either_tree_copiable e1) &&
+      (Nat.leb nr 1 || either_tree_copiable e2) &&
+      negb (either_tree_captures (either_tree_binders t) yl e1) &&
+      negb (either_tree_captures (either_tree_binders t) yr e2)
+    | None => false
+    end.
 
 End NNRCRewrite.
 
