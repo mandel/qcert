@@ -1355,6 +1355,7 @@ Section NNRCOptimizer.
         ; optim_step_name tproject_over_concat_l_step
         ; optim_step_name tproject_over_project_step
         ; optim_step_name tproject_over_either_step
+        ; optim_step_name tfor_flatten_tree_step
       ].
     
     Remark nnrc_default_optim_list_all_valid {fruntime:foreign_runtime}
