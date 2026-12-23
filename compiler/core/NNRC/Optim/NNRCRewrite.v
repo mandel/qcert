@@ -547,6 +547,113 @@ Section NNRCRewrite.
     | NNRCGroupBy _ _ _ => e
     end.
 
+  (** The lookups of [x] and [v] ignore a binding of another variable. *)
+  Lemma either_same_lookup_skip {A} (x v y:var) (d:A) (env:list (var*A)) :
+    ~ In y (x::v::nil) ->
+    lookup equiv_dec ((y,d)::env) x = lookup equiv_dec env x /\
+    lookup equiv_dec ((y,d)::env) v = lookup equiv_dec env v.
+  Proof.
+    intros nin; simpl in nin; simpl.
+    destruct (equiv_dec x y) as [e1|e1]; [red in e1; elim nin; auto| ].
+    destruct (equiv_dec v y) as [e2|e2]; [red in e2; elim nin; auto| ].
+    split; reflexivity.
+  Qed.
+
+  (** Under a binder, the replaced branch keeps its value. *)
+  Lemma either_same_under_binder_eval x v (d dx d':data) (y:var) b b' h cenv env :
+    (forall env,
+        lookup equiv_dec env x = Some dx ->
+        lookup equiv_dec env v = Some d ->
+        @nnrc_eval _ h cenv env b' = @nnrc_eval _ h cenv env b) ->
+    lookup equiv_dec env x = Some dx ->
+    lookup equiv_dec env v = Some d ->
+    @nnrc_eval _ h cenv ((y,d')::env) (if in_dec string_dec y (x::v::nil) then b else b')
+    = @nnrc_eval _ h cenv ((y,d')::env) b.
+  Proof.
+    intros IH Hx Hv.
+    destruct (in_dec string_dec y (x::v::nil)) as [?|nin]; [reflexivity| ].
+    destruct (either_same_lookup_skip x v y d' env nin) as [Ex Ev].
+    apply IH; [etransitivity; [exact Ex|exact Hx] | etransitivity; [exact Ev|exact Hv]].
+  Qed.
+
+  Lemma nnrc_either_same_replace_eval x v (side:bool) d e h cenv env :
+    lookup equiv_dec env x = Some (if side then dleft d else dright d) ->
+    lookup equiv_dec env v = Some d ->
+    @nnrc_eval _ h cenv env (nnrc_either_same_replace x v side e) = @nnrc_eval _ h cenv env e.
+  Proof.
+    revert env; induction e; intros env Hx Hv;
+      cbn [nnrc_either_same_replace]; try reflexivity.
+    - unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+      rewrite IHe1, IHe2; trivial.
+    - unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+      rewrite IHe; trivial.
+    - pose proof (fun dd => either_same_under_binder_eval
+                              x v d _ dd v0 _ _ h cenv env IHe2 Hx Hv) as H2.
+      unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+      rewrite IHe1 by trivial.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); trivial.
+    - pose proof (fun dd => either_same_under_binder_eval
+                              x v d _ dd v0 _ _ h cenv env IHe2 Hx Hv) as H2.
+      unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+      rewrite IHe1 by trivial.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d1| ]; trivial.
+      destruct d1; trivial.
+      f_equal; apply lift_map_ext; intros dd _; apply H2.
+    - unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+      rewrite IHe1, IHe2, IHe3; trivial.
+    - pose proof (fun dd => either_same_under_binder_eval
+                              x v d _ dd v0 _ _ h cenv env IHe2 Hx Hv) as H2.
+      pose proof (fun dd => either_same_under_binder_eval
+                              x v d _ dd v1 _ _ h cenv env IHe3 Hx Hv) as H3.
+      set (el' := if in_dec string_dec v0 (x::v::nil) then e2
+                  else nnrc_either_same_replace x v side e2) in *.
+      set (er' := if in_dec string_dec v1 (x::v::nil) then e3
+                  else nnrc_either_same_replace x v side e3) in *.
+      assert (Hother:
+                @nnrc_eval _ h cenv env
+                           (NNRCEither (nnrc_either_same_replace x v side e1) v0 el' v1 er')
+                = @nnrc_eval _ h cenv env (NNRCEither e1 v0 e2 v1 e3)).
+      { specialize (IHe1 env Hx Hv).
+        unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+        rewrite IHe1.
+        destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d1| ]; trivial.
+        destruct d1; trivial. }
+      destruct e1; try exact Hother.
+      destruct (string_dec v2 x) as [eqq| ]; try exact Hother.
+      subst v2; unfold nnrc_eval in *; destruct side;
+        cbn [nnrc_to_nnrc_base nnrc_core_eval]; rewrite Hx, Hv; auto.
+  Qed.
+
+  (** In the left branch of an either on [x], [x] is the left value of the
+      variable bound by the branch (and likewise on the right). *)
+  Lemma either_same_left x xl el xr er :
+    x <> xl ->
+    nnrc_eq (NNRCEither (NNRCVar x) xl el xr er)
+            (NNRCEither (NNRCVar x) xl (nnrc_either_same_replace x xl true el) xr er).
+  Proof.
+    intros Hneq h cenv env _ _.
+    unfold nnrc_eval; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+    destruct (lookup equiv_dec env x) as [d| ] eqn:Hx; trivial.
+    destruct d as [| | | | | | | d| d| | ]; trivial.
+    symmetry; apply (nnrc_either_same_replace_eval x xl true d).
+    - simpl; match goal with |- context [if ?c then _ else _] => destruct c as [eqq| ] end; [elim Hneq; apply eqq|exact Hx].
+    - simpl; match goal with |- context [if ?c then _ else _] => destruct c as [ |nn] end; [reflexivity|elim nn; reflexivity].
+  Qed.
+
+  Lemma either_same_right x xl el xr er :
+    x <> xr ->
+    nnrc_eq (NNRCEither (NNRCVar x) xl el xr er)
+            (NNRCEither (NNRCVar x) xl el xr (nnrc_either_same_replace x xr false er)).
+  Proof.
+    intros Hneq h cenv env _ _.
+    unfold nnrc_eval; cbn [nnrc_to_nnrc_base nnrc_core_eval].
+    destruct (lookup equiv_dec env x) as [d| ] eqn:Hx; trivial.
+    destruct d as [| | | | | | | d| d| | ]; trivial.
+    symmetry; apply (nnrc_either_same_replace_eval x xr false d).
+    - simpl; match goal with |- context [if ?c then _ else _] => destruct c as [eqq| ] end; [elim Hneq; apply eqq|exact Hx].
+    - simpl; match goal with |- context [if ?c then _ else _] => destruct c as [ |nn] end; [reflexivity|elim nn; reflexivity].
+  Qed.
+
   Lemma nnrcunop_over_if op e1 e2 e3:
     nnrc_eq (NNRCUnop op (NNRCIf e1 e2 e3))
                 (NNRCIf e1 (NNRCUnop op e2) (NNRCUnop op e3)).

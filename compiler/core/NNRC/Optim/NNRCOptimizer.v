@@ -1159,6 +1159,44 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma teither_same_var_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_same_var_fun e).
+  Proof.
+    destruct e as [ | | | | | | | |ed xl el xr er| ]; try reflexivity.
+    destruct ed as [ |x| | | | | | | | ]; try reflexivity; simpl.
+    destruct (string_dec x xl) as [? | nl]; destruct (string_dec x xr) as [? | nr].
+    - reflexivity.
+    - apply teither_same_var_right_arrow; trivial.
+    - apply teither_same_var_left_arrow; trivial.
+    - eapply tnnrc_rewrites_to_trans.
+      + apply teither_same_var_left_arrow; eassumption.
+      + apply teither_same_var_right_arrow; trivial.
+  Qed.
+
+  Lemma teither_same_var_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_same_var_fun e).
+  Proof.
+    destruct e as [ | | | | | | | |ed xl el xr er| ]; try reflexivity.
+    destruct ed as [ |x| | | | | | | | ]; try reflexivity; simpl.
+    destruct (string_dec x xl) as [? | nl]; destruct (string_dec x xr) as [? | nr].
+    - reflexivity.
+    - apply either_same_right; trivial.
+    - apply either_same_left; trivial.
+    - etransitivity.
+      + apply either_same_left; eassumption.
+      + apply either_same_right; trivial.
+  Qed.
+
+  Definition teither_same_var_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/same var" (* name *)
+         "In the branches of an either on a variable, decide the eithers on the same variable" (* description *)
+         "teither_same_var_fun" (* lemma name *)
+         teither_same_var_fun (* lemma *).
+
+  Definition teither_same_var_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_same_var_step teither_same_var_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1192,6 +1230,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; teither_same_var_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1226,6 +1265,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; teither_same_var_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
