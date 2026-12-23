@@ -1145,6 +1145,20 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* either on a variable: in the branches, the side of the variable is known.
+
+     either x (xl → el) (xr → er): in el, x is left xl, and in er it is
+     right xr. The eithers that el and er make on x again are decided. A
+     branch whose variable is x itself is left alone. *)
+  Definition teither_same_var_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither (NNRCVar x) xl el xr er =>
+      NNRCEither (NNRCVar x)
+                 xl (if string_dec x xl then el else nnrc_either_same_replace x xl true el)
+                 xr (if string_dec x xr then er else nnrc_either_same_replace x xr false er)
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [

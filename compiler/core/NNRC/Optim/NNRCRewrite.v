@@ -506,6 +506,47 @@ Section NNRCRewrite.
     repeat match_destr.
   Qed.
 
+  (** Deciding the eithers on a variable whose side is known.
+
+      [nnrc_either_same_replace x v side e] is [e] in which the eithers on the
+      variable [x] are resolved, knowing that [x] is [left v] (when [side] is
+      [true]) or [right v] (when it is [false]): [either x (y → a) (z → b)]
+      becomes [let y := v in a], respectively [let z := v in b]. The
+      replacement stops under a binder of [x] or of [v]. A group-by is left
+      alone. *)
+  Fixpoint nnrc_either_same_replace (x v:var) (side:bool) (e:nnrc) : nnrc :=
+    match e with
+    | NNRCGetConstant _ => e
+    | NNRCVar _ => e
+    | NNRCConst _ => e
+    | NNRCBinop b e1 e2 =>
+      NNRCBinop b (nnrc_either_same_replace x v side e1) (nnrc_either_same_replace x v side e2)
+    | NNRCUnop u e1 =>
+      NNRCUnop u (nnrc_either_same_replace x v side e1)
+    | NNRCLet y e1 e2 =>
+      NNRCLet y (nnrc_either_same_replace x v side e1)
+              (if in_dec string_dec y (x::v::nil) then e2 else nnrc_either_same_replace x v side e2)
+    | NNRCFor y e1 e2 =>
+      NNRCFor y (nnrc_either_same_replace x v side e1)
+              (if in_dec string_dec y (x::v::nil) then e2 else nnrc_either_same_replace x v side e2)
+    | NNRCIf e1 e2 e3 =>
+      NNRCIf (nnrc_either_same_replace x v side e1)
+             (nnrc_either_same_replace x v side e2)
+             (nnrc_either_same_replace x v side e3)
+    | NNRCEither ed yl el yr er =>
+      let el' := if in_dec string_dec yl (x::v::nil) then el else nnrc_either_same_replace x v side el in
+      let er' := if in_dec string_dec yr (x::v::nil) then er else nnrc_either_same_replace x v side er in
+      let other := NNRCEither (nnrc_either_same_replace x v side ed) yl el' yr er' in
+      match ed with
+      | NNRCVar y =>
+        if string_dec y x
+        then if side then NNRCLet yl (NNRCVar v) el' else NNRCLet yr (NNRCVar v) er'
+        else other
+      | _ => other
+      end
+    | NNRCGroupBy _ _ _ => e
+    end.
+
   Lemma nnrcunop_over_if op e1 e2 e3:
     nnrc_eq (NNRCUnop op (NNRCIf e1 e2 e3))
                 (NNRCIf e1 (NNRCUnop op e2) (NNRCUnop op e3)).
