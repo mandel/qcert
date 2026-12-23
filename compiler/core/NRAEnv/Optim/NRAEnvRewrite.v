@@ -1684,6 +1684,18 @@ Section ROptimEnv.
     destruct (h ⊢ₑ p @ₑ x ⊣ c;env); trivial.
   Qed.
 
+  (* Case of case: move an Either into the branches of the Either that
+     produces its input. *)
+  Lemma either_app_over_either_id_app p₁ p₂ q r :
+    (cNRAEnvEither p₁ p₂) ◯ ((cNRAEnvEither cNRAEnvID q) ◯ r)
+      ≡ₑ (cNRAEnvEither (cNRAEnvEither p₁ p₂) ((cNRAEnvEither p₁ p₂) ◯ q)) ◯ r.
+  Proof.
+    red; simpl; intros.
+    unfold olift.
+    destruct (h ⊢ₑ r @ₑ x ⊣ c;env); trivial.
+    destruct d; trivial.
+  Qed.
+
   (** optimizations for record projection *)
   Lemma rproject_over_concat sl p1 p2 :
     π[sl](p1 ⊕ p2)
