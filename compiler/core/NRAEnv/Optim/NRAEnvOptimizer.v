@@ -2453,12 +2453,14 @@ destruct p1; simpl; try reflexivity.
     match p with
     | NRAEnvApp (NRAEnvEither a b)
                 (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dleft u))) x) =>
-      if (nraenv_ignores_id_fun a)
+      (* duplicating a shrinks the term only when it is small *)
+      if (nraenv_ignores_id_fun a && Nat.ltb (nraenv_size a) 3)%bool
       then NRAEnvApp (NRAEnvEither (NRAEnvEither a b) a) x
       else p
     | NRAEnvApp (NRAEnvEither a b)
                 (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dright u))) x) =>
-      if (nraenv_ignores_id_fun b)
+      (* duplicating b shrinks the term only when it is small *)
+      if (nraenv_ignores_id_fun b && Nat.ltb (nraenv_size b) 3)%bool
       then NRAEnvApp (NRAEnvEither (NRAEnvEither a b) b) x
       else p
     | _ => p
@@ -2474,7 +2476,8 @@ destruct p1; simpl; try reflexivity.
     destruct p2_1_1; try reflexivity.
     destruct p2_1_2; try reflexivity.
     destruct d; try reflexivity; simpl.
-    - case_eq (nraenv_ignores_id_fun p1_1); intros H; try reflexivity.
+    - case_eq (nraenv_ignores_id_fun p1_1 && Nat.ltb (nraenv_size p1_1) 3)%bool; intros H; try reflexivity.
+      apply Bool.andb_true_iff in H; destruct H as [H _].
       rewrite <- nraenv_ignores_id_eq in H.
       apply nraenv_ignores_id_nraenv_core_eq in H.
       apply lift_tnraenv_eq_to_tnraenv_core_eq_l; simpl.
@@ -2482,7 +2485,8 @@ destruct p1; simpl; try reflexivity.
       rewrite teither_app_over_dleft_arrow.
       rewrite (tapp_over_ignoreid_arrow _ _ H).
       reflexivity.
-    - case_eq (nraenv_ignores_id_fun p1_2); intros H; try reflexivity.
+    - case_eq (nraenv_ignores_id_fun p1_2 && Nat.ltb (nraenv_size p1_2) 3)%bool; intros H; try reflexivity.
+      apply Bool.andb_true_iff in H; destruct H as [H _].
       rewrite <- nraenv_ignores_id_eq in H.
       apply nraenv_ignores_id_nraenv_core_eq in H.
       apply lift_tnraenv_eq_to_tnraenv_core_eq_l; simpl.
