@@ -694,6 +694,52 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** Pushing a flattened loop into the tree of a collection.
+
+      A collection computed by a tree of [if], [either] and [let] is iterated
+      at each of its leaves. [flatten_for_push b x e3] is [b] in which each
+      leaf [u] is replaced by [flatten { e3 | x in u }], an empty bag leaf
+      being kept as it is. *)
+  Fixpoint flatten_for_push (b:nnrc) (x:var) (e3:nnrc) : nnrc :=
+    match b with
+    | NNRCConst (dcoll nil) => NNRCConst (dcoll nil)
+    | NNRCIf c a1 a2 => NNRCIf c (flatten_for_push a1 x e3) (flatten_for_push a2 x e3)
+    | NNRCEither s y a1 z a2 =>
+      NNRCEither s y (flatten_for_push a1 x e3) z (flatten_for_push a2 x e3)
+    | NNRCLet y e a => NNRCLet y e (flatten_for_push a x e3)
+    | u => NNRCUnop OpFlatten (NNRCFor x u e3)
+    end.
+
+  (** The number of copies of [e3] that [flatten_for_push] makes. *)
+  Fixpoint flatten_for_leaves (b:nnrc) : nat :=
+    match b with
+    | NNRCConst (dcoll nil) => 0
+    | NNRCIf _ a1 a2
+    | NNRCEither _ _ a1 _ a2 => flatten_for_leaves a1 + flatten_for_leaves a2
+    | NNRCLet _ _ a => flatten_for_leaves a
+    | _ => 1
+    end.
+
+  (** The variables bound above the leaves of the tree. *)
+  Fixpoint flatten_for_binders (b:nnrc) : list var :=
+    match b with
+    | NNRCIf _ a1 a2 => flatten_for_binders a1 ++ flatten_for_binders a2
+    | NNRCEither _ y a1 z a2 =>
+      y :: z :: flatten_for_binders a1 ++ flatten_for_binders a2
+    | NNRCLet y _ a => y :: flatten_for_binders a
+    | _ => nil
+    end.
+
+  (** Expressions that are cheap to copy. *)
+  Definition flatten_for_small (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _
+    | NNRCConst _
+    | NNRCUnop _ (NNRCVar _)
+    | NNRCUnop _ (NNRCConst _) => true
+    | _ => false
+    end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
