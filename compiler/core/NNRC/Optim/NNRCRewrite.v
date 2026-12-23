@@ -694,6 +694,70 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** ** Reading the fields of a let-bound record at their source
+
+      [let x = [f₁:v₁] ⊕ … ⊕ [fₙ:vₙ] in e ≡ let x = [f₁:v₁] ⊕ … ⊕ [fₙ:vₙ] in e[x.fᵢ := vᵢ]] *)
+
+  (** The fields of a tree of record constructions, from left to right. *)
+  Fixpoint nnrc_let_rec_dots_fields (e:nnrc) : option (list (string * nnrc)) :=
+    match e with
+    | NNRCBinop OpRecConcat e1 e2 =>
+      match nnrc_let_rec_dots_fields e1, nnrc_let_rec_dots_fields e2 with
+      | Some l1, Some l2 => Some (l1 ++ l2)
+      | _, _ => None
+      end
+    | NNRCUnop (OpRec f) e1 => Some ((f, e1) :: nil)
+    | _ => None
+    end.
+
+  (** A variable, a constant, or a field path on one of them: an expression
+      that can be copied at no cost. *)
+  Fixpoint nnrc_let_rec_dots_cheap (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _ => true
+    | NNRCConst _ => true
+    | NNRCUnop (OpDot _) e1 => nnrc_let_rec_dots_cheap e1
+    | _ => false
+    end.
+
+  (** [nnrc_let_rec_dots_replace x fields stop e] replaces in [e] every [x.f]
+      by the expression of [f] in [fields]. It does not go under a binder of [x]
+      or of a variable of [stop], nor inside a group-by. *)
+  Fixpoint nnrc_let_rec_dots_replace
+           (x:var) (fields:list (string * nnrc)) (stop:list var) (e:nnrc) : nnrc :=
+    let repl := nnrc_let_rec_dots_replace x fields stop in
+    let hides (y:var) : bool :=
+        if string_dec y x then true
+        else if in_dec string_dec y stop then true else false
+    in
+    match e with
+    | NNRCGetConstant _ => e
+    | NNRCVar _ => e
+    | NNRCConst _ => e
+    | NNRCBinop b e1 e2 => NNRCBinop b (repl e1) (repl e2)
+    | NNRCUnop u e1 =>
+      match u, e1 with
+      | OpDot f, NNRCVar y =>
+        if string_dec y x
+        then match assoc_lookupr string_dec fields f with
+             | Some v => v
+             | None => e
+             end
+        else e
+      | _, _ => NNRCUnop u (repl e1)
+      end
+    | NNRCLet y e1 e2 =>
+      NNRCLet y (repl e1) (if hides y then e2 else repl e2)
+    | NNRCFor y e1 e2 =>
+      NNRCFor y (repl e1) (if hides y then e2 else repl e2)
+    | NNRCIf e1 e2 e3 => NNRCIf (repl e1) (repl e2) (repl e3)
+    | NNRCEither ed xl el xr er =>
+      NNRCEither (repl ed)
+                 xl (if hides xl then el else repl el)
+                 xr (if hides xr then er else repl er)
+    | NNRCGroupBy _ _ _ => e
+    end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

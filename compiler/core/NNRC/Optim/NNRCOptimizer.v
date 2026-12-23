@@ -1145,6 +1145,30 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* reads of the fields of a let-bound record of cheap fields.
+
+     let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
+     let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body[x.fi := vi],
+     when every vi is a variable, a constant or a field path. *)
+  Definition tlet_rec_dots_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCLet x ((NNRCBinop OpRecConcat _ _) as t) body =>
+      match nnrc_let_rec_dots_fields t with
+      | Some fields =>
+        if forallb nnrc_let_rec_dots_cheap (map snd fields)
+        then
+          if NoDup_dec (map fst fields)
+          then
+            if in_dec string_dec x (nnrc_free_vars t)
+            then e
+            else NNRCLet x t (nnrc_let_rec_dots_replace x fields (nnrc_free_vars t) body)
+          else e
+        else e
+      | None => e
+      end
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
