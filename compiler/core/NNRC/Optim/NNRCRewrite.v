@@ -773,6 +773,118 @@ Section NNRCRewrite.
     | None => false
     end.
 
+  (** Under the binder [y] of a branch, a variable that is not free in the
+      branch, or is [y] itself, can be dropped from the environment. *)
+  Lemma either_tree_drop_eval {h:brand_relation_t} cenv y v x d env e :
+    (In x (nnrc_free_vars e) -> x = y) ->
+    @nnrc_eval _ h cenv ((y,v)::(x,d)::env) e = @nnrc_eval _ h cenv ((y,v)::env) e.
+  Proof.
+    intros Hx.
+    destruct (string_dec x y) as [->|neq].
+    - unfold nnrc_eval.
+      apply nnrc_core_eval_lookup_equiv_on.
+      red; intros z _; simpl.
+      repeat match_destr.
+    - apply (@nnrc_eval_remove_free_env _ h cenv ((y,v)::nil) x d env e).
+      intros HI; apply neq; auto.
+  Qed.
+
+  (** [either_tree_push] does not change the value, when no binder of the tree
+      captures a free variable of the branches. *)
+  Lemma either_tree_push_eval {h:brand_relation_t} cenv t yl e1 yr e2 :
+    (forall x, In x (either_tree_binders t) ->
+               (In x (nnrc_free_vars e1) -> x = yl) /\ (In x (nnrc_free_vars e2) -> x = yr)) ->
+    forall env,
+      @nnrc_eval _ h cenv env (either_tree_push t yl e1 yr e2)
+      = @nnrc_eval _ h cenv env (NNRCEither t yl e1 yr e2).
+  Proof.
+    induction t; intros Hb env; try reflexivity.
+    - (* constant *)
+      destruct d; reflexivity.
+    - (* left, right *)
+      destruct u; try reflexivity;
+        unfold nnrc_eval; simpl;
+        destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t)); reflexivity.
+    - (* let *)
+      simpl in Hb.
+      unfold nnrc_eval in *; simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t1)) as [d| ]; trivial.
+      rewrite IHt2 by (intros; apply Hb; right; trivial).
+      simpl.
+      destruct (nnrc_core_eval h cenv ((v,d)::env) (nnrc_to_nnrc_base t2)) as [d'| ]; trivial.
+      destruct (Hb v (or_introl eq_refl)) as [H1 H2].
+      destruct d'; trivial.
+      + apply (@either_tree_drop_eval h cenv yl d' v d env e1 H1).
+      + apply (@either_tree_drop_eval h cenv yr d' v d env e2 H2).
+    - (* if *)
+      simpl in Hb.
+      unfold nnrc_eval in *; simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t1)) as [d| ]; trivial.
+      destruct d; trivial.
+      destruct b.
+      + apply IHt2; intros; apply Hb; apply in_or_app; left; trivial.
+      + apply IHt3; intros; apply Hb; apply in_or_app; right; trivial.
+    - (* either *)
+      simpl in Hb.
+      unfold nnrc_eval in *; simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base t1)) as [d| ]; trivial.
+      destruct d as [| | | | | | | d| d| | ]; trivial.
+      + rewrite IHt2 by (intros; apply Hb; right; right; apply in_or_app; left; trivial).
+        simpl.
+        destruct (nnrc_core_eval h cenv ((v,d)::env) (nnrc_to_nnrc_base t2)) as [d'| ]; trivial.
+        destruct (Hb v (or_introl eq_refl)) as [H1 H2].
+        destruct d'; trivial.
+        * apply (@either_tree_drop_eval h cenv yl d' v d env e1 H1).
+        * apply (@either_tree_drop_eval h cenv yr d' v d env e2 H2).
+      + rewrite IHt3 by (intros; apply Hb; right; right; apply in_or_app; right; trivial).
+        simpl.
+        destruct (nnrc_core_eval h cenv ((v0,d)::env) (nnrc_to_nnrc_base t3)) as [d'| ]; trivial.
+        destruct (Hb v0 (or_intror (or_introl eq_refl))) as [H1 H2].
+        destruct d'; trivial.
+        * apply (@either_tree_drop_eval h cenv yl d' v0 d env e1 H1).
+        * apply (@either_tree_drop_eval h cenv yr d' v0 d env e2 H2).
+  Qed.
+
+  Lemma either_tree_captures_false bs y e :
+    either_tree_captures bs y e = false ->
+    forall x, In x bs -> In x (nnrc_free_vars e) -> x = y.
+  Proof.
+    intros Hc x Hx Hfv.
+    destruct (string_dec x y) as [->|neq]; trivial.
+    assert (E: either_tree_captures bs y e = true).
+    { apply existsb_exists; exists x; split; trivial.
+      destruct (in_dec string_dec x (remove string_dec y (nnrc_free_vars e))) as [|nin]; trivial.
+      elim nin; apply in_in_remove; trivial. }
+    congruence.
+  Qed.
+
+  (** [either t (yl -> e1) (yr -> e2) ≡ either_tree_push t yl e1 yr e2] *)
+  Lemma nnrc_either_tree_push_eq t yl e1 yr e2 :
+    either_tree_captures (either_tree_binders t) yl e1 = false ->
+    either_tree_captures (either_tree_binders t) yr e2 = false ->
+    nnrc_eq (NNRCEither t yl e1 yr e2) (either_tree_push t yl e1 yr e2).
+  Proof.
+    intros H1 H2 h cenv env _ _.
+    symmetry; apply either_tree_push_eval.
+    intros x Hx; split; intros Hfv.
+    - apply (either_tree_captures_false _ _ _ H1); trivial.
+    - apply (either_tree_captures_false _ _ _ H2); trivial.
+  Qed.
+
+  (** When the guard holds, no binder of the tree captures a variable of a
+      branch. *)
+  Lemma either_tree_guard_captures t yl e1 yr e2 :
+    either_tree_guard t yl e1 yr e2 = true ->
+    either_tree_captures (either_tree_binders t) yl e1 = false /\
+    either_tree_captures (either_tree_binders t) yr e2 = false.
+  Proof.
+    unfold either_tree_guard.
+    destruct (either_tree_leaves t) as [[nl nr] | ];
+      [ | rewrite andb_false_r; discriminate].
+    rewrite !andb_true_iff, !negb_true_iff.
+    tauto.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

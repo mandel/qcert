@@ -1392,6 +1392,98 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (** A binding of a variable that is not free in [e], or is bound again
+      above it, keeps the type of [e]. *)
+  Lemma either_tree_weaken_type τcenv y τy x τx τenv e τ :
+    (In x (nnrc_free_vars e) -> x = y) ->
+    nnrc_type τcenv ((y,τy)::τenv) e τ ->
+    nnrc_type τcenv ((y,τy)::(x,τx)::τenv) e τ.
+  Proof.
+    intros Hx Ht.
+    destruct (string_dec x y) as [->|neq].
+    - apply (nnrc_type_remove_duplicate_env nil y τy nil τx τenv e τ); exact Ht.
+    - apply (@nnrc_type_remove_free_env _ τcenv ((y,τy)::nil) x τx τenv e τ);
+        [intros HI; apply neq; auto | exact Ht].
+  Qed.
+
+  (** [either_tree_push] keeps the type. *)
+  Lemma either_tree_push_type τcenv t yl e1 yr e2 :
+    (forall x, In x (either_tree_binders t) ->
+               (In x (nnrc_free_vars e1) -> x = yl) /\ (In x (nnrc_free_vars e2) -> x = yr)) ->
+    forall τenv τ,
+      nnrc_type τcenv τenv (NNRCEither t yl e1 yr e2) τ ->
+      nnrc_type τcenv τenv (either_tree_push t yl e1 yr e2) τ.
+  Proof.
+    induction t; intros Hb τenv τout Ht; try exact Ht.
+    - (* constant *)
+      destruct d; try exact Ht;
+        unfold nnrc_type in *; simpl in *; inversion Ht; subst;
+        match goal with H : nnrc_core_type _ _ (NNRCConst _) _ |- _ => inversion H; subst end;
+        match goal with H : data_type _ _ |- _ =>
+          destruct (data_type_Either_inv H) as [[? [Heq ?]]|[? [Heq ?]]];
+            inversion Heq; subst end;
+        econstructor; eauto 2; econstructor; eauto 2.
+    - (* left, right *)
+      destruct u; try exact Ht;
+        nnrc_inverter;
+        repeat (econstructor; eauto 2).
+    - (* let *)
+      simpl in Hb.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *.
+      inversion Ht; subst.
+      match goal with H : nnrc_core_type _ _ (cNNRC.NNRCLet _ _ _) _ |- _ => inversion H; subst end.
+      econstructor; [eassumption| ].
+      destruct (Hb v (or_introl eq_refl)) as [B1 B2].
+      apply IHt2; [intros; apply Hb; right; trivial| ].
+      unfold nnrc_type; simpl.
+      econstructor; [eassumption| | ].
+      + apply either_tree_weaken_type; assumption.
+      + apply either_tree_weaken_type; assumption.
+    - (* if *)
+      simpl in Hb.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *.
+      inversion Ht; subst.
+      match goal with H : nnrc_core_type _ _ (cNNRC.NNRCIf _ _ _) _ |- _ => inversion H; subst end.
+      econstructor; [eassumption| | ].
+      + apply IHt2; [intros; apply Hb; apply in_or_app; left; trivial| ].
+        unfold nnrc_type; simpl; econstructor; eassumption.
+      + apply IHt3; [intros; apply Hb; apply in_or_app; right; trivial| ].
+        unfold nnrc_type; simpl; econstructor; eassumption.
+    - (* either *)
+      simpl in Hb.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *.
+      inversion Ht; subst.
+      match goal with H : nnrc_core_type _ _ (cNNRC.NNRCEither _ _ _ _ _) _ |- _ => inversion H; subst end.
+      econstructor; [eassumption| | ].
+      + destruct (Hb v (or_introl eq_refl)) as [B1 B2].
+        apply IHt2; [intros; apply Hb; right; right; apply in_or_app; left; trivial| ].
+        unfold nnrc_type; simpl.
+        econstructor; [eassumption| | ].
+        * apply either_tree_weaken_type; assumption.
+        * apply either_tree_weaken_type; assumption.
+      + destruct (Hb v0 (or_intror (or_introl eq_refl))) as [B1 B2].
+        apply IHt3; [intros; apply Hb; right; right; apply in_or_app; right; trivial| ].
+        unfold nnrc_type; simpl.
+        econstructor; [eassumption| | ].
+        * apply either_tree_weaken_type; assumption.
+        * apply either_tree_weaken_type; assumption.
+  Qed.
+
+  Lemma teither_tree_push_arrow t yl e1 yr e2 :
+    either_tree_captures (either_tree_binders t) yl e1 = false ->
+    either_tree_captures (either_tree_binders t) yr e2 = false ->
+    tnnrc_rewrites_to (NNRCEither t yl e1 yr e2) (either_tree_push t yl e1 yr e2).
+  Proof.
+    intros H1 H2.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_either_tree_push_eq; assumption.
+    - intros τcenv τenv τout.
+      apply either_tree_push_type.
+      intros x Hx; split; intros Hfv.
+      + apply (either_tree_captures_false _ _ _ H1); trivial.
+      + apply (either_tree_captures_false _ _ _ H2); trivial.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
