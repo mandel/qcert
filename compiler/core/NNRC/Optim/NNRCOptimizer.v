@@ -1146,7 +1146,8 @@ Section NNRCOptimizer.
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
   (* for on a flattened for whose body is a tree of if/either/let with
-     singleton or empty leaves: the outer loop is pushed to the leaves.
+     singleton or empty leaves: the outer loop is pushed to the leaves. A
+     leaf may be a flattened loop over such a tree, which the loop enters.
 
      for x in flatten (for y in t do if c then {r} else {}) do e3
      is flatten (for y in t do if c then {let x = r in e3} else {}).

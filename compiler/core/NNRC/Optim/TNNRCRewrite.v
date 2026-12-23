@@ -1419,7 +1419,20 @@ Section TNNRCRewrite.
   Proof.
     pose proof (nnrc_for_tree_type_under τcenv x e3 τx τ3) as Hadd.
     unfold nnrc_type in *.
-    induction b; intros Hfresh τenv Hb He3;
+    pose (P := fun b : nnrc =>
+                 (forall v, In v (nnrc_for_tree_binders b) ->
+                            ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+                 forall τenv,
+                   nnrc_core_type τcenv τenv (nnrc_to_nnrc_base b) (Coll τx) ->
+                   nnrc_core_type τcenv ((x,τx)::τenv) (nnrc_to_nnrc_base e3) τ3 ->
+                   nnrc_core_type τcenv τenv
+                                  (nnrc_to_nnrc_base (nnrc_for_tree_push b x e3)) (Coll τ3)).
+    (* the property of [b], and of its body when [b] is a loop *)
+    assert (H: P b /\ match b with NNRCFor _ _ b' => P b' | _ => True end);
+      [ | exact (proj1 H) ].
+    induction b; (split; [ | try exact I ]);
+      repeat match goal with H : _ /\ _ |- _ => destruct H end;
+      try assumption; unfold P; intros Hfresh τenv Hb He3;
       try (simpl in *; econstructor; eassumption).
     - (* const *)
       destruct d; try (simpl in *; econstructor; eassumption).
@@ -1429,29 +1442,42 @@ Section TNNRCRewrite.
       repeat (econstructor; simpl).
     - (* unop *)
       destruct u; try (simpl in *; econstructor; eassumption).
-      simpl in *.
-      nnrc_inverter.
-      repeat (econstructor; eauto).
+      + (* bag *)
+        simpl in *.
+        nnrc_inverter.
+        repeat (econstructor; eauto).
+      + (* flattened loop *)
+        destruct b; try (simpl in *; econstructor; eassumption).
+        simpl in *.
+        nnrc_inverter.
+        fold nnrc_to_nnrc_base in *.
+        econstructor.
+        * econstructor.
+        * econstructor; [eassumption| ].
+          apply H0.
+          -- intros; apply Hfresh; right; trivial.
+          -- assumption.
+          -- apply Hadd; [apply Hfresh; left; trivial| assumption].
     - (* let *)
       simpl in *; inversion Hb; subst.
       econstructor; [eassumption| ].
-      apply IHb2.
+      apply H.
       + intros; apply Hfresh; auto.
       + assumption.
       + apply Hadd; [apply Hfresh; auto| assumption].
     - (* if *)
       simpl in *; inversion Hb; subst.
       constructor; [assumption| | ].
-      + apply IHb2; [intros; apply Hfresh; apply in_or_app; auto| assumption| assumption].
-      + apply IHb3; [intros; apply Hfresh; apply in_or_app; auto| assumption| assumption].
+      + apply H1; [intros; apply Hfresh; apply in_or_app; auto| assumption| assumption].
+      + apply H; [intros; apply Hfresh; apply in_or_app; auto| assumption| assumption].
     - (* either *)
       simpl in *; inversion Hb; subst.
       econstructor; [eassumption| | ].
-      + apply IHb2.
+      + apply H1.
         * intros; apply Hfresh; right; right; apply in_or_app; auto.
         * assumption.
         * apply Hadd; [apply Hfresh; auto| assumption].
-      + apply IHb3.
+      + apply H.
         * intros; apply Hfresh; right; right; apply in_or_app; auto.
         * assumption.
         * apply Hadd; [apply Hfresh; right; auto| assumption].
