@@ -28,6 +28,7 @@ Require Import Utils.
 Require Import DataSystem.
 Require Import cNNRCSystem.
 Require Import NNRCSystem.
+Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
@@ -1144,6 +1145,31 @@ Section NNRCOptimizer.
 
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
+
+  (* let of a record that is only read field by field: one let per field.
+
+     let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
+     let x$f1 = v1 in … let x$fn = vn in body[x.fi := x$fi]. *)
+  Definition tlet_rec_fields_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCLet x t body =>
+      match nnrc_rec_tree_fields t with
+      | Some fields =>
+        if NoDup_dec (map fst fields)
+        then
+          let avoid := x :: nnrc_free_vars body ++ nnrc_bound_vars body
+                         ++ nnrc_free_vars t ++ nnrc_bound_vars t in
+          let names := let_rec_fields_names x avoid (map fst fields) in
+          match nnrc_dots_to_vars x names body with
+          | Some body' =>
+            let_rec_fields_lets (combine (map snd names) (map snd fields)) body'
+          | None => e
+          end
+        else e
+      | None => e
+      end
+    | _ => e
+    end.
 
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)

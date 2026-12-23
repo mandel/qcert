@@ -24,6 +24,7 @@ Require Import Utils.
 Require Import DataRuntime.
 Require Import cNNRCRuntime.
 Require Import NNRC.
+Require Import cNNRCVars.
 Require Import NNRCShadow.
 Require Import NNRCEq.
 Require Import NNRCRewriteUtil.
@@ -693,6 +694,92 @@ Section NNRCRewrite.
     - destruct (nnrc_core_eval h cenv ((v2, d) :: (v1, a) :: env) (nnrc_to_nnrc_base e3));
         reflexivity.
   Qed.
+
+  (** ** Splitting a let-bound record into one let per field
+
+      [let x = [f₁:v₁] ⊕ … ⊕ [fₙ:vₙ] in e ≡ let x₁ = v₁ in … let xₙ = vₙ in e[x.fᵢ := xᵢ]] *)
+
+  (** The fields of a tree of record constructions, from left to right. *)
+  Fixpoint nnrc_rec_tree_fields (e:nnrc) : option (list (string * nnrc)) :=
+    match e with
+    | NNRCBinop OpRecConcat e1 e2 =>
+      match nnrc_rec_tree_fields e1, nnrc_rec_tree_fields e2 with
+      | Some l1, Some l2 => Some (l1 ++ l2)
+      | _, _ => None
+      end
+    | NNRCUnop (OpRec f) e1 => Some ((f, e1) :: nil)
+    | _ => None
+    end.
+
+  (** A variable for each field, distinct from each other and from [avoid]. *)
+  Fixpoint let_rec_fields_names (x:var) (avoid:list var) (fields:list string)
+    : list (string * var) :=
+    match fields with
+    | nil => nil
+    | f :: rest =>
+      let v := fresh_var_from "$" (x ++ "$" ++ f) avoid in
+      (f, v) :: let_rec_fields_names x (v :: avoid) rest
+    end.
+
+  (** [nnrc_dots_to_vars x names e] replaces in [e] every [x.f] by the variable
+      of [f] in [names]. It fails if [x] is used in any other way, or if a
+      variable of [names] is bound in [e]. *)
+  Fixpoint nnrc_dots_to_vars (x:var) (names:list (string * var)) (e:nnrc)
+    : option nnrc :=
+    let under (y:var) (b:nnrc) (b':option nnrc) : option nnrc :=
+        if string_dec y x then Some b
+        else if in_dec string_dec y (map snd names) then None
+             else b'
+    in
+    match e with
+    | NNRCGetConstant _ => Some e
+    | NNRCVar y => if string_dec y x then None else Some e
+    | NNRCConst _ => Some e
+    | NNRCBinop b e1 e2 =>
+      match nnrc_dots_to_vars x names e1, nnrc_dots_to_vars x names e2 with
+      | Some e1', Some e2' => Some (NNRCBinop b e1' e2')
+      | _, _ => None
+      end
+    | NNRCUnop u e1 =>
+      match u, e1 with
+      | OpDot f, NNRCVar y =>
+        if string_dec y x
+        then lift NNRCVar (assoc_lookupr string_dec names f)
+        else Some e
+      | _, _ => lift (NNRCUnop u) (nnrc_dots_to_vars x names e1)
+      end
+    | NNRCLet y e1 e2 =>
+      match nnrc_dots_to_vars x names e1,
+            under y e2 (nnrc_dots_to_vars x names e2) with
+      | Some e1', Some e2' => Some (NNRCLet y e1' e2')
+      | _, _ => None
+      end
+    | NNRCFor y e1 e2 =>
+      match nnrc_dots_to_vars x names e1,
+            under y e2 (nnrc_dots_to_vars x names e2) with
+      | Some e1', Some e2' => Some (NNRCFor y e1' e2')
+      | _, _ => None
+      end
+    | NNRCIf e1 e2 e3 =>
+      match nnrc_dots_to_vars x names e1, nnrc_dots_to_vars x names e2,
+            nnrc_dots_to_vars x names e3 with
+      | Some e1', Some e2', Some e3' => Some (NNRCIf e1' e2' e3')
+      | _, _, _ => None
+      end
+    | NNRCEither ed xl el xr er =>
+      match nnrc_dots_to_vars x names ed,
+            under xl el (nnrc_dots_to_vars x names el),
+            under xr er (nnrc_dots_to_vars x names er) with
+      | Some ed', Some el', Some er' => Some (NNRCEither ed' xl el' xr er')
+      | _, _, _ => None
+      end
+    | NNRCGroupBy _ _ e1 =>
+      if in_dec string_dec x (nnrc_free_vars e1) then None else Some e
+    end.
+
+  (** [let v₁ = e₁ in … let vₙ = eₙ in body] *)
+  Definition let_rec_fields_lets (bindings:list (var * nnrc)) (body:nnrc) : nnrc :=
+    fold_right (fun ve acc => NNRCLet (fst ve) (snd ve) acc) body bindings.
 
 End NNRCRewrite.
 
