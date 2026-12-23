@@ -1145,6 +1145,19 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** Inlining of a record of cheap fields that is used once, even inside a loop *)
+
+  Definition tinline_let_rec_once_fun {fruntime:foreign_runtime} (e:nnrc)
+    := match e with
+       | NNRCLet x ((NNRCBinop OpRecConcat _ _) as e1) e2 =>
+         if inline_rec_once_cheap_rec_tree e1
+         then if inline_rec_once_occurs_once x e2
+              then nnrc_subst (unshadow_simpl (nnrc_free_vars e1) e2) x e1
+              else e
+         else e
+       | _ => e
+       end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [

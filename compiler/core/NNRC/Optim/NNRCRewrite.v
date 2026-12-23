@@ -694,6 +694,30 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** Shape tests for the inlining of a record of cheap fields that is used once *)
+
+  (** A variable, a constant, or a path of field accesses from one of them *)
+  Fixpoint inline_rec_once_cheap_field (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _ => true
+    | NNRCConst _ => true
+    | NNRCUnop (OpDot _) e1 => inline_rec_once_cheap_field e1
+    | _ => false
+    end.
+
+  (** A tree of record concatenations whose leaves are single-field records of cheap fields *)
+  Fixpoint inline_rec_once_cheap_rec_tree (e:nnrc) : bool :=
+    match e with
+    | NNRCUnop (OpRec _) e1 => inline_rec_once_cheap_field e1
+    | NNRCBinop OpRecConcat e1 e2 =>
+      inline_rec_once_cheap_rec_tree e1 && inline_rec_once_cheap_rec_tree e2
+    | _ => false
+    end.
+
+  (** [x] has exactly one free occurrence in [e] ([nnrc_free_vars] keeps multiplicities) *)
+  Definition inline_rec_once_occurs_once (x:var) (e:nnrc) : bool :=
+    Nat.eqb (count_occ string_dec (nnrc_free_vars e) x) 1.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
