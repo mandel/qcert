@@ -1158,6 +1158,34 @@ Section NNRCOptimizer.
        | _ => e
        end.
 
+  Lemma tinline_let_rec_once_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tinline_let_rec_once_fun e).
+  Proof.
+    tprove_correctness e.
+    apply tlet_inline_arrow.
+  Qed.
+
+  Lemma tinline_let_rec_once_fun_untyped_refines {fruntime:foreign_runtime} (e:nnrc) :
+    forall (h:brand_relation_t) (cenv env:bindings) (v:data),
+      @nnrc_eval _ h cenv env e = Some v ->
+      @nnrc_eval _ h cenv env (tinline_let_rec_once_fun e) = Some v.
+  Proof.
+    intros h cenv env v evalv.
+    unfold tinline_let_rec_once_fun.
+    repeat (match_destr; try assumption).
+    apply let_inline_refines; assumption.
+  Qed.
+
+    Definition tinline_let_rec_once_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let inline/rec once" (* name *)
+         "Inline a let-bound record of cheap fields that is used exactly once, even inside a loop" (* description *)
+         "tinline_let_rec_once_fun" (* lemma name *)
+         tinline_let_rec_once_fun (* lemma *).
+
+  Definition tinline_let_rec_once_step_correct {model:basic_model}
+    := mkOptimizerStepModel tinline_let_rec_once_step tinline_let_rec_once_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1191,6 +1219,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tinline_let_rec_once_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1225,6 +1254,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tinline_let_rec_once_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
