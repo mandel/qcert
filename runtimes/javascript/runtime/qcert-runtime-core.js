@@ -392,13 +392,89 @@ function contains(v, b) {
   return false;
 }
 /* The elements of the bag b whose field s is equal to v */
-function bagLookup(b, s, v) {
+function bagLookupFilter(b, s, v) {
   const result = [ ];
   const content = unboxColl(b);
   for (let i = 0; i < collLength(b); i=i+1) {
     if (equal(recDot(content[i], s), v)) {
       result.push(content[i]);
     }
+  }
+  return boxColl(result);
+}
+/* bagLookup is bagLookupFilter with an index, for repeated lookups.
+ *
+ * The index relies on this: the array of a collection only grows (union and
+ * arrayPush append to it), and its elements do not change.  So a position below
+ * the $length of a collection holds the same value for ever, and what has been
+ * indexed stays true.  A caller of compiled code must therefore not modify an
+ * input (the array, or the records in it) between two executions.
+ */
+const bagIndexes = new WeakMap(); /* array -> field -> index */
+
+/* The values that are indexed are the simple ones: a bigint, a string, a
+ * boolean, a number other than NaN, and $left or $right of one of those.  If v
+ * is simple and equal(x, v), then x is simple too, with the same kind and value
+ * (Map does not distinguish -0 from 0, as equal).  So an element whose field is
+ * not simple is not in the index, and is not equal to any simple v.
+ * Returns null when v is not simple. */
+function simpleKey(v) {
+  let kind = 'plain';
+  if (typeof v === 'object' && v !== null) {
+    const fields = Object.keys(v);
+    if (fields.length !== 1 || (fields[0] !== '$left' && fields[0] !== '$right')) {
+      return null;
+    }
+    kind = fields[0];
+    v = v[kind];
+  }
+  const t = typeof v;
+  if (t === 'bigint' || t === 'string' || t === 'boolean' || (t === 'number' && !Number.isNaN(v))) {
+    return { kind: kind, value: v };
+  }
+  return null;
+}
+/* The index of the field s of an array: for each kind, a map from a value to the
+ * positions, in ascending order, among the first `indexed` ones. */
+function bagIndex(content, s) {
+  let fields = bagIndexes.get(content);
+  if (fields === undefined) {
+    fields = new Map();
+    bagIndexes.set(content, fields);
+  }
+  let index = fields.get(s);
+  if (index === undefined) {
+    index = { indexed: 0, plain: new Map(), $left: new Map(), $right: new Map() };
+    fields.set(s, index);
+  }
+  return index;
+}
+function bagLookup(b, s, v) {
+  const content = unboxColl(b);
+  const key = simpleKey(v);
+  if (key === null || !Array.isArray(content)) {
+    return bagLookupFilter(b, s, v);
+  }
+  const length = collLength(b);
+  const index = bagIndex(content, s);
+  /* Index the positions of b that are not yet.  As the filter, recDot throws on
+     an element that is not a record with the field. */
+  while (index.indexed < length) {
+    const k = simpleKey(recDot(content[index.indexed], s));
+    if (k !== null) {
+      const positions = index[k.kind].get(k.value);
+      if (positions === undefined) {
+        index[k.kind].set(k.value, [ index.indexed ]);
+      } else {
+        positions.push(index.indexed);
+      }
+    }
+    index.indexed = index.indexed + 1;
+  }
+  const result = [ ];
+  for (const i of index[key.kind].get(key.value) || [ ]) {
+    if (i >= length) { break; } /* added to the array after b */
+    result.push(content[i]);
   }
   return boxColl(result);
 }
