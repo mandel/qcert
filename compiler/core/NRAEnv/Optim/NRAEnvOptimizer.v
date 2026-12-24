@@ -2449,6 +2449,63 @@ destruct p1; simpl; try reflexivity.
   Definition teither_app_over_aright_step_correct {model:basic_model}
     := mkOptimizerStepModel teither_app_over_aright_step teither_app_over_aright_fun_correctness.
 
+  Definition teither_app_over_either_const_fun {fruntime:foreign_runtime} (p:nraenv) :=
+    match p with
+    | NRAEnvApp (NRAEnvEither a b)
+                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dleft u))) x) =>
+      (* duplicating a shrinks the term only when it is small *)
+      if (nraenv_ignores_id_fun a && Nat.ltb (nraenv_size a) 3)%bool
+      then NRAEnvApp (NRAEnvEither (NRAEnvEither a b) a) x
+      else p
+    | NRAEnvApp (NRAEnvEither a b)
+                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dright u))) x) =>
+      (* duplicating b shrinks the term only when it is small *)
+      if (nraenv_ignores_id_fun b && Nat.ltb (nraenv_size b) 3)%bool
+      then NRAEnvApp (NRAEnvEither (NRAEnvEither a b) b) x
+      else p
+    | _ => p
+    end.
+
+  Lemma teither_app_over_either_const_fun_correctness {model:basic_model} (p:nraenv) :
+    p ⇒ₓ teither_app_over_either_const_fun p.
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    destruct p2; try reflexivity.
+    destruct p2_1; try reflexivity.
+    destruct p2_1_1; try reflexivity.
+    destruct p2_1_2; try reflexivity.
+    destruct d; try reflexivity; simpl.
+    - case_eq (nraenv_ignores_id_fun p1_1 && Nat.ltb (nraenv_size p1_1) 3)%bool; intros H; try reflexivity.
+      apply Bool.andb_true_iff in H; destruct H as [H _].
+      rewrite <- nraenv_ignores_id_eq in H.
+      apply nraenv_ignores_id_nraenv_core_eq in H.
+      apply lift_tnraenv_eq_to_tnraenv_core_eq_l; simpl.
+      rewrite teither_app_over_either_id_app_arrow.
+      rewrite teither_app_over_dleft_arrow.
+      rewrite (tapp_over_ignoreid_arrow _ _ H).
+      reflexivity.
+    - case_eq (nraenv_ignores_id_fun p1_2 && Nat.ltb (nraenv_size p1_2) 3)%bool; intros H; try reflexivity.
+      apply Bool.andb_true_iff in H; destruct H as [H _].
+      rewrite <- nraenv_ignores_id_eq in H.
+      apply nraenv_ignores_id_nraenv_core_eq in H.
+      apply lift_tnraenv_eq_to_tnraenv_core_eq_l; simpl.
+      rewrite teither_app_over_either_id_app_arrow.
+      rewrite teither_app_over_dright_arrow.
+      rewrite (tapp_over_ignoreid_arrow _ _ H).
+      reflexivity.
+  Qed.
+
+  Definition teither_app_over_either_const_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/either const" (* name *)
+         "Push an Either through an Either whose other branch is a constant Left/Right" (* description *)
+         "teither_app_over_either_const_fun" (* lemma name *)
+         teither_app_over_either_const_fun (* lemma *).
+
+  Definition teither_app_over_either_const_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_app_over_either_const_step teither_app_over_either_const_fun_correctness.
+
   (* *)
 
   Definition tnested_map_over_singletons_fun {fruntime:foreign_runtime} (p:nraenv) :=
@@ -3516,6 +3573,7 @@ destruct p1; simpl; try reflexivity.
         ; teither_app_over_dright_step
         ; teither_app_over_aleft_step
         ; teither_app_over_aright_step
+        ; teither_app_over_either_const_step
         ; tnested_map_over_singletons_step
         ; tappenv_mapenv_to_map_step
         ; trproject_nil_step
@@ -3621,6 +3679,7 @@ destruct p1; simpl; try reflexivity.
         ; teither_app_over_dright_step_correct
         ; teither_app_over_aleft_step_correct
         ; teither_app_over_aright_step_correct
+        ; teither_app_over_either_const_step_correct
         ; tnested_map_over_singletons_step_correct
         ; tappenv_mapenv_to_map_step_correct
         ; trproject_nil_step_correct

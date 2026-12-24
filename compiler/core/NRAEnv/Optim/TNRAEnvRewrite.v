@@ -313,6 +313,16 @@ Section TNRAEnvRewrite.
     nraenv_core_inferer.
   Qed.
 
+  Lemma teither_app_over_either_id_app_arrow p₁ p₂ q r :
+    (cNRAEnvEither p₁ p₂) ◯ ((cNRAEnvEither cNRAEnvID q) ◯ r)
+      ⇒ (cNRAEnvEither (cNRAEnvEither p₁ p₂) ((cNRAEnvEither p₁ p₂) ◯ q)) ◯ r.
+  Proof.
+    apply (rewrites_typed_with_untyped _ _ (either_app_over_either_id_app p₁ p₂ q r)).
+    intros.
+    nraenv_core_inferer.
+    repeat (econstructor; qeauto).
+  Qed.
+
   (* Note that concat favors the right side *)
   Lemma tdot_over_concat_eq_r_arrow a (q₁ q₂:nraenv_core) :
     (q₁ ⊕ ‵[| (a, q₂) |])·a ⇒ q₂.
