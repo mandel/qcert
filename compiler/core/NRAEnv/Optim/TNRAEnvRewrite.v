@@ -268,6 +268,43 @@ Section TNRAEnvRewrite.
     nraenv_core_inferer.
   Qed.
 
+  (* The source of null_binop_share never typechecks for the whitelisted
+     operators: its second operand null_app ID n2 has an Either type, so
+     the law holds vacuously with types. *)
+  Lemma tnull_binop_share_untyped b n2 τc τenv τin τout :
+    null_binop_share_whitelist b = true ->
+    ~ (cNRAEnvBinop b cNRAEnvID (null_app_core cNRAEnvID n2)) ▷ τin >=> τout ⊣ τc;τenv.
+  Proof.
+    intros W T. unfold null_app_core in T.
+    inversion T; subst; clear T.
+    inversion H7; subst; clear H7.
+    inversion H8; subst; clear H8.
+    inversion H9; subst; clear H9.
+    inversion H4; subst; clear H4.
+    destruct b; try discriminate W; inversion H2.
+  Qed.
+
+  Lemma tnull_binop_share_arrow b n1 n2 :
+    null_binop_share_whitelist b = true ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    null_binop_share_source b n1 n2 ⇒ null_binop_share_target b n1 n2.
+  Proof.
+    intros W H1 H2.
+    apply (rewrites_typed_with_untyped _ _ (null_binop_share b n1 n2 H1 H2)).
+    intros τc τenv τin τout T.
+    exfalso. revert T.
+    unfold null_binop_share_source, null_app_core.
+    intro T.
+    repeat match goal with
+      | H : nraenv_core_type _ (cNRAEnvApp _ _) _ _ _ |- _ => inversion H; subst; clear H
+      | H : nraenv_core_type _ (cNRAEnvEither _ _) _ _ _ |- _ => inversion H; subst; clear H
+      | H : nraenv_core_type _ (cNRAEnvUnop OpLeft _) _ _ _ |- _ => inversion H; subst; clear H
+      end.
+    eapply tnull_binop_share_untyped; [ eassumption | ].
+    unfold null_app_core.
+    eassumption.
+  Qed.
+
   Lemma teither_app_over_aright_arrow q₁ q₂ q :
     (cNRAEnvEither q₁ q₂) ◯ (cNRAEnvUnop OpRight q) ⇒ q₂ ◯ q.
   Proof.
@@ -347,6 +384,86 @@ Section TNRAEnvRewrite.
       trivial.
   Qed.
 
+
+  (* The type of a tree of record constructions is a closed record, in which
+     the lookup of field a gives the type of the expression that builds it. *)
+
+  Lemma nraenv_core_rec_tree_dot_type (a:string) (p:nraenv_core) o :
+    nraenv_core_rec_tree_dot a p = Some o ->
+    forall τc (τenv τin τout:rtype),
+      p ▷ τin >=> τout ⊣ τc;τenv ->
+      exists r pf,
+        τout = Rec Closed r pf /\
+        match o with
+        | Some q => exists τ, q ▷ τin >=> τ ⊣ τc;τenv /\ tdot r a = Some τ
+        | None => tdot r a = None
+        end.
+  Proof.
+    revert o.
+    induction p; simpl; intros o Ho τc τenv τin τout Ht; try discriminate.
+    - destruct b; try discriminate.
+      destruct (nraenv_core_rec_tree_dot a p1) as [o1| ]; try discriminate.
+      destruct (nraenv_core_rec_tree_dot a p2) as [o2| ]; try discriminate.
+      nraenv_core_inferer.
+      match goal with
+      | [H1: p1 ▷ _ >=> _ ⊣ _;_, H2: p2 ▷ _ >=> _ ⊣ _;_ |- _] =>
+        destruct (IHp1 _ eq_refl _ _ _ _ H1) as [r1 [pf1' [E1 T1]]];
+        destruct (IHp2 _ eq_refl _ _ _ _ H2) as [r2 [pf2' [E2 T2]]]
+      end.
+      rtype_equalizer; subst.
+      apply Rec_inv in E1; apply Rec_inv in E2; subst.
+      exists (rec_concat_sort r1 r2); eexists; split; [reflexivity| ].
+      unfold tdot, edot, rec_concat_sort in *.
+      assert (Hr : assoc_lookupr ODT_eqdec (rec_sort (r1 ++ r2)) a
+                   = match assoc_lookupr ODT_eqdec r2 a with
+                     | Some z => Some z
+                     | None => assoc_lookupr ODT_eqdec r1 a
+                     end)
+        by (rewrite assoc_lookupr_drec_sort; apply (@assoc_lookupr_app string)).
+      destruct o2 as [q2| ].
+      + inversion Ho; subst o; clear Ho.
+        destruct T2 as [τ [Hq Hv]].
+        exists τ; split; [exact Hq| ].
+        exact (eq_trans Hr (f_equal (fun y => match y with Some z => Some z | None => assoc_lookupr ODT_eqdec r1 a end) Hv)).
+      + inversion Ho; subst o; clear Ho.
+        assert (Hr1 : assoc_lookupr ODT_eqdec (rec_sort (r1 ++ r2)) a = assoc_lookupr ODT_eqdec r1 a)
+          by exact (eq_trans Hr (f_equal (fun y => match y with Some z => Some z | None => assoc_lookupr ODT_eqdec r1 a end) T2)).
+        destruct o1 as [q1| ].
+        * destruct T1 as [τ [Hq Hv]].
+          exists τ; split; [exact Hq| ].
+          exact (eq_trans Hr1 Hv).
+        * exact (eq_trans Hr1 T1).
+    - destruct u; try discriminate.
+      nraenv_core_inferer.
+      match goal with |- context [Rec Closed ?l ?pf = _] => exists l, pf end; split; [reflexivity| ].
+      unfold tdot, edot; simpl.
+      destruct (string_dec a s) as [e|e]; inversion Ho; subst o; clear Ho.
+      + eexists; split; [eassumption| ].
+        destruct (string_eqdec a s); congruence.
+      + destruct (string_eqdec a s); congruence.
+  Qed.
+
+  (* (.. ⊕ [a: q] ⊕ ..).a ⇒ q *)
+
+  Lemma tdot_over_rec_tree_arrow (a:string) (p q:nraenv_core) :
+    nraenv_core_rec_tree_dot a p = Some (Some q) ->
+    cNRAEnvUnop (OpDot a) p ⇒ q.
+  Proof.
+    unfold tnraenv_core_rewrites_to; intros Ha τc τenv τin τout Ht.
+    nraenv_core_inferer.
+    match goal with
+    | [H: p ▷ _ >=> _ ⊣ _;_ |- _] =>
+      destruct (nraenv_core_rec_tree_dot_type a p _ Ha _ _ _ _ H) as [r [pfr [E [τ [Hq Hv]]]]]
+    end.
+    apply Rec_inv in E; subst.
+    split.
+    - replace τout with τ by congruence; exact Hq.
+    - intros x c env dt_x dt_c dt_env.
+      input_well_typed.
+      pose proof (dot_over_rec_tree_defined a p q Ha _ _ _ _ _ eout) as Hd.
+      simpl in Hd; rewrite eout, eout0 in Hd.
+      exact Hd.
+  Qed.
 
   (* [ a₁ : q₁; a₂ : q₂ ].a₂ ⇒ q₂ *)
 
@@ -2339,6 +2456,20 @@ Section TNRAEnvRewrite.
     apply (tnraenv_core_ignores_env_swap p3 H _ _ _ _ _ H8).
   Qed.
     
+  (* (q₁ ◯ q₂) ◯ₑ q ⇒ (q₁ ◯ₑ q) ◯ q₂
+     when q ignores ID and q₂ ignores Env. *)
+
+  Lemma tappenv_over_app_ie_arg_arrow q1 q2 q3 :
+    nraenv_core_ignores_id q3 -> nraenv_core_ignores_env q2 ->
+    cNRAEnvAppEnv (cNRAEnvApp q1 q2) q3 ⇒ cNRAEnvApp (cNRAEnvAppEnv q1 q3) q2.
+  Proof.
+    intros H3 H2.
+    apply (rewrites_typed_with_untyped _ _ (appenv_over_app_ie_arg q1 q2 q3 H3 H2)).
+    intros; nraenv_core_inferer.
+    econstructor; [ apply (tnraenv_core_ignores_env_swap q2 H2 _ _ _ _ _ H1) | ].
+    econstructor; [ apply (tnraenv_core_ignores_id_swap q3 H3 _ _ _ _ _ H4) | exact H9 ].
+  Qed.
+
   (* (q₁ ◯ₑ q₂) ◯ q ⇒ (q₁ ◯ q) ◯ₑ (q₂ ◯ q) *)
   
   Lemma tapp_over_appenv_arrow q q₁ q₂:
