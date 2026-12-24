@@ -3045,6 +3045,100 @@ destruct p1; simpl; try reflexivity.
             | apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption ].
   Qed.
 
+  (* is true/bool3: SQLToNRACert keeps a row when its condition, a
+     three-valued value left(bool) or right(unit), is true:
+     (Either ID (‵false)) ◯ p.  When p is one of its AND, OR and NOT
+     templates, that is a two-valued AND or OR of the same question on the
+     operands, and NOT asks whether its operand is false.  The template
+     mentions each operand three times and the result once, so doing this
+     first avoids building the three-valued condition at all. *)
+
+  Definition nraenv_is_true3 {fruntime:foreign_runtime} (p:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dbool false))) p.
+
+  Definition nraenv_is_false3 {fruntime:foreign_runtime} (p:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither (NRAEnvUnop OpNeg NRAEnvID) (NRAEnvConst (dbool false))) p.
+
+  (* The operator and the operands of an AND/OR template.  r is the branch
+     taken when the second operand is null, in a place where it is known
+     not to be: any r will do. *)
+  Definition nraenv_bool3_operands {fruntime:foreign_runtime} (p:nraenv)
+    : option (binary_op * nraenv * nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID r) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID (NRAEnvConst (dright dunit)))
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f1 (NRAEnvConst (dbool false)))
+                                               (NRAEnvUnop OpBag n1b))
+                                 (NRAEnvConst (dnat Z0)))))
+              n2b)
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID (NRAEnvConst (dright dunit)))
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f2 (NRAEnvConst (dbool false)))
+                                               (NRAEnvUnop OpBag n2c))
+                                 (NRAEnvConst (dnat Z0))))
+                 (NRAEnvConst (dright dunit)))
+              n2d))
+        n1c =>
+      if (equiv_decb n1a n1b && equiv_decb n1a n1c
+          && equiv_decb n2a n2b && equiv_decb n2a n2c && equiv_decb n2a n2d
+          && equiv_decb f1 f2
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a)%bool
+      then match b, f1 with
+           | OpAnd, NRAEnvUnop OpNeg NRAEnvID => Some (OpAnd, n1a, n2a)
+           | OpOr, NRAEnvID => Some (OpOr, n1a, n2a)
+           | _, _ => None
+           end
+      else None
+    | _ => None
+    end.
+
+  Definition nraenv_not3_operand {fruntime:foreign_runtime} (p:nraenv) : option nraenv :=
+    match p with
+    | NRAEnvApp (NRAEnvEither (NRAEnvUnop OpLeft (NRAEnvUnop OpNeg NRAEnvID))
+                              (NRAEnvConst (dright dunit))) n => Some n
+    | _ => None
+    end.
+
+  Definition tis_true_bool3_fun {fruntime:foreign_runtime} (p:nraenv) :=
+    match p with
+    | NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dbool false))) q =>
+      match nraenv_bool3_operands q with
+      | Some (b,n1,n2) => NRAEnvBinop b (nraenv_is_true3 n1) (nraenv_is_true3 n2)
+      | None =>
+        match nraenv_not3_operand q with
+        | Some n => nraenv_is_false3 n
+        | None => p
+        end
+      end
+    | NRAEnvApp (NRAEnvEither (NRAEnvUnop OpNeg NRAEnvID) (NRAEnvConst (dbool false))) q =>
+      match nraenv_bool3_operands q with
+      | Some (OpAnd,n1,n2) => NRAEnvBinop OpOr (nraenv_is_false3 n1) (nraenv_is_false3 n2)
+      | Some (OpOr,n1,n2) => NRAEnvBinop OpAnd (nraenv_is_false3 n1) (nraenv_is_false3 n2)
+      | Some _ => p
+      | None =>
+        match nraenv_not3_operand q with
+        | Some n => nraenv_is_true3 n
+        | None => p
+        end
+      end
+    | _ => p
+    end.
+
   Definition tbool3_share_step {fruntime:foreign_runtime}
     := mkOptimizerStep
          "share/bool3" (* name *)
