@@ -1145,6 +1145,20 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** and/or const: a conjunction or a disjunction with a constant. *)
+  Definition tbool_const_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCBinop OpAnd (NNRCConst (dbool false)) _ => NNRCConst (dbool false)
+    | NNRCBinop OpAnd _ (NNRCConst (dbool false)) => NNRCConst (dbool false)
+    | NNRCBinop OpAnd (NNRCConst (dbool true)) e1 => e1
+    | NNRCBinop OpAnd e1 (NNRCConst (dbool true)) => e1
+    | NNRCBinop OpOr (NNRCConst (dbool true)) _ => NNRCConst (dbool true)
+    | NNRCBinop OpOr _ (NNRCConst (dbool true)) => NNRCConst (dbool true)
+    | NNRCBinop OpOr (NNRCConst (dbool false)) e1 => e1
+    | NNRCBinop OpOr e1 (NNRCConst (dbool false)) => e1
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
