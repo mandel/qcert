@@ -417,6 +417,7 @@ MODULES = \
 	Driver/CompStat \
 	Driver/CompEval \
 	Driver/CompCorrectness \
+	Driver/CompTypedCorrectness \
 	Compiler/Model/CompilerRuntime \
 	Compiler/Model/CompilerModel \
 	Compiler/Lib/QData \
