@@ -1145,6 +1145,48 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** flatten/for hoist guard: a test in the body of a loop that does not
+      depend on the iteration is made once, before the loop. *)
+  Definition tfor_hoist_guard_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCUnop OpFlatten (NNRCFor x e1 e2) =>
+      match nnrc_first_guard (x::nil) e2 with
+      | Some (g,e2') =>
+        if vars_disjoint (nnrc_guard_binds g) (x :: nnrc_free_vars e1)
+        then nnrc_guard_plug g (NNRCUnop OpFlatten (NNRCFor x e1 e2'))
+        else e
+      | None => e
+      end
+    | _ => e
+    end.
+
+  Lemma tfor_hoist_guard_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_hoist_guard_fun e).
+  Proof.
+    destruct e; simpl; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    case_eq (nnrc_first_guard (v::nil) e2); [ intros [g e2'] found | ];
+      try reflexivity.
+    case_eq (vars_disjoint (nnrc_guard_binds g) (v :: nnrc_free_vars e1));
+      intros disj; try reflexivity.
+    destruct (tnnrc_first_guard_correct _ _ _ _ found) as [rr disjx].
+    transitivity (NNRCUnop OpFlatten (NNRCFor v e1 (nnrc_guard_plug g e2'))).
+    - apply tproper_NNRCUnop; trivial.
+      apply tproper_NNRCFor; trivial; reflexivity.
+    - apply tnnrc_flatten_for_guard; trivial.
+  Qed.
+
+  Definition tfor_hoist_guard_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for hoist guard" (* name *)
+         "Make a test that does not depend on the iteration once, before the loop" (* description *)
+         "tfor_hoist_guard_fun" (* lemma name *)
+         tfor_hoist_guard_fun (* lemma *).
+
+  Definition tfor_hoist_guard_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_hoist_guard_step tfor_hoist_guard_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1178,6 +1220,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tfor_hoist_guard_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1212,6 +1255,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tfor_hoist_guard_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
@@ -1230,6 +1274,80 @@ Section NNRCOptimizer.
     apply optim_list_distinct_prover.
     vm_compute.
     apply eq_refl.
+  Qed.
+
+  (** ** A cost that counts what loops repeat
+
+      [nnrc_size] does not change when a test moves out of a loop, so
+      [iter_cost] discards the rewrites that only do that. In
+      [nnrc_loop_cost], a node below [n] loop bodies counts [n+1]. *)
+
+  Fixpoint nnrc_loop_cost_at {fruntime:foreign_runtime} (depth:nat) (e:nnrc) : nat :=
+    match e with
+    | NNRCGetConstant _ => depth
+    | NNRCVar _ => depth
+    | NNRCConst _ => depth
+    | NNRCBinop _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCUnop _ e1 => depth + nnrc_loop_cost_at depth e1
+    | NNRCLet _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCFor _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at (S depth) e2
+    | NNRCIf e1 e2 e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCEither e1 _ e2 _ e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCGroupBy _ _ e1 => depth + nnrc_loop_cost_at depth e1
+    end.
+
+  Definition nnrc_loop_cost {fruntime:foreign_runtime} (e:nnrc) : nat :=
+    nnrc_loop_cost_at 1 e.
+
+  (** The cost used by a phase is chosen by the name of the phase: the
+      phase that moves computations out of loops needs [nnrc_loop_cost],
+      every other phase keeps [nnrc_size]. *)
+
+  Definition nnrc_loops_phase_name : string := "[nnrc] loops".
+
+  Definition nnrc_phase_cost {fruntime:foreign_runtime} (phaseName:string) : nnrc -> nat :=
+    if string_dec phaseName nnrc_loops_phase_name then nnrc_loop_cost else nnrc_size.
+
+  Fixpoint nnrc_run_phases
+           {fruntime:foreign_runtime}
+           {logger:optimizer_logger string nnrc}
+           (opc:optim_phases_config) (q:nnrc) : nnrc :=
+    match opc with
+    | nil => q
+    | (phaseName,optims,iterationsBetweenCostCheck) :: opc' =>
+      nnrc_run_phases opc'
+        (run_phase tnnrc_map_deep (nnrc_phase_cost phaseName) tnnrc_optim_list
+                   phaseName optims iterationsBetweenCostCheck q)
+    end.
+
+  Lemma nnrc_run_phases_correctness
+        {model:basic_model} {logger:optimizer_logger string nnrc}
+        (opc:optim_phases_config) (p:nnrc) :
+    tnnrc_rewrites_to p (nnrc_run_phases opc p).
+  Proof.
+    revert p; induction opc as [|[[phaseName optims] n] opc IH]; intros p; simpl.
+    - reflexivity.
+    - etransitivity; [ | apply IH ].
+      apply run_phase_correctness.
+      + intros. apply tnnrc_map_deep_correctness; auto.
+      + apply tnnrc_optim_list_correct.
+  Qed.
+
+  (** Without a phase of that name, nothing changes. *)
+  Lemma nnrc_run_phases_size
+        {fruntime:foreign_runtime} {logger:optimizer_logger string nnrc}
+        (opc:optim_phases_config) (p:nnrc) :
+    Forall (fun ph => ~ (fst (fst ph) = nnrc_loops_phase_name)) opc ->
+    nnrc_run_phases opc p = run_phases tnnrc_map_deep nnrc_size tnnrc_optim_list opc p.
+  Proof.
+    revert p; induction opc as [|[[phaseName optims] n] opc IH]; intros p H; simpl.
+    - reflexivity.
+    - inversion H as [|? ? Hname Hopc]; subst; simpl in Hname.
+      unfold nnrc_phase_cost.
+      destruct (string_dec phaseName nnrc_loops_phase_name); [ contradiction | ].
+      apply IH; exact Hopc.
   Qed.
 
   (* *************************** *)
