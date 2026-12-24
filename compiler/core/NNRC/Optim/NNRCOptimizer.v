@@ -1283,6 +1283,47 @@ Section NNRCOptimizer.
   Definition tlet_rec_fields_step_correct {model:basic_model}
     := mkOptimizerStepModel tlet_rec_fields_step tlet_rec_fields_fun_correctness.
 
+  (* either on a tree of if, either and let with left or right values at the
+     leaves: the either is pushed to the leaves, where it is decided. *)
+  Definition teither_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither t yl e1 yr e2 =>
+      if either_tree_guard t yl e1 yr e2
+      then either_tree_push t yl e1 yr e2
+      else e
+    | _ => e
+    end.
+
+  Lemma teither_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (either_tree_guard e1 v e2 v0 e3) eqn:Hguard; try reflexivity.
+    apply either_tree_guard_captures in Hguard.
+    destruct Hguard.
+    apply teither_tree_push_arrow; assumption.
+  Qed.
+
+  Lemma teither_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (either_tree_guard e1 v e2 v0 e3) eqn:Hguard; try reflexivity.
+    apply either_tree_guard_captures in Hguard.
+    destruct Hguard.
+    apply nnrc_either_tree_push_eq; assumption.
+  Qed.
+
+  Definition teither_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/tree" (* name *)
+         "Push an either on a tree of if, either and let with left or right values at its leaves to those leaves, where the branch is known" (* description *)
+         "teither_tree_fun" (* lemma name *)
+         teither_tree_fun (* lemma *).
+
+  Definition teither_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_tree_step teither_tree_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1318,6 +1359,7 @@ Section NNRCOptimizer.
           ; tcount_over_flat_for_either_either_nil_step
           ; tif_tree_step
           ; tlet_rec_fields_step
+          ; teither_tree_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1354,6 +1396,7 @@ Section NNRCOptimizer.
           ; tcount_over_flat_for_either_either_nil_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
+          ; teither_tree_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
@@ -1430,6 +1473,7 @@ Section NNRCOptimizer.
         ; optim_step_name tproject_over_either_step
         ; optim_step_name tif_tree_step
         ; optim_step_name tlet_rec_fields_step
+        ; optim_step_name teither_tree_step
       ].
     
     Remark nnrc_default_optim_list_all_valid {fruntime:foreign_runtime}
