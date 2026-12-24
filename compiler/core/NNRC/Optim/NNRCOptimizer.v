@@ -1293,6 +1293,80 @@ Section NNRCOptimizer.
     apply eq_refl.
   Qed.
 
+  (** ** A cost that counts what loops repeat
+
+      [nnrc_size] does not change when a test moves out of a loop, so
+      [iter_cost] discards the rewrites that only do that. In
+      [nnrc_loop_cost], a node below [n] loop bodies counts [n+1]. *)
+
+  Fixpoint nnrc_loop_cost_at {fruntime:foreign_runtime} (depth:nat) (e:nnrc) : nat :=
+    match e with
+    | NNRCGetConstant _ => depth
+    | NNRCVar _ => depth
+    | NNRCConst _ => depth
+    | NNRCBinop _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCUnop _ e1 => depth + nnrc_loop_cost_at depth e1
+    | NNRCLet _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCFor _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at (S depth) e2
+    | NNRCIf e1 e2 e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCEither e1 _ e2 _ e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCGroupBy _ _ e1 => depth + nnrc_loop_cost_at depth e1
+    end.
+
+  Definition nnrc_loop_cost {fruntime:foreign_runtime} (e:nnrc) : nat :=
+    nnrc_loop_cost_at 1 e.
+
+  (** The cost used by a phase is chosen by the name of the phase: the
+      phase that moves computations out of loops needs [nnrc_loop_cost],
+      every other phase keeps [nnrc_size]. *)
+
+  Definition nnrc_loops_phase_name : string := "[nnrc] loops".
+
+  Definition nnrc_phase_cost {fruntime:foreign_runtime} (phaseName:string) : nnrc -> nat :=
+    if string_dec phaseName nnrc_loops_phase_name then nnrc_loop_cost else nnrc_size.
+
+  Fixpoint nnrc_run_phases
+           {fruntime:foreign_runtime}
+           {logger:optimizer_logger string nnrc}
+           (opc:optim_phases_config) (q:nnrc) : nnrc :=
+    match opc with
+    | nil => q
+    | (phaseName,optims,iterationsBetweenCostCheck) :: opc' =>
+      nnrc_run_phases opc'
+        (run_phase tnnrc_map_deep (nnrc_phase_cost phaseName) tnnrc_optim_list
+                   phaseName optims iterationsBetweenCostCheck q)
+    end.
+
+  Lemma nnrc_run_phases_correctness
+        {model:basic_model} {logger:optimizer_logger string nnrc}
+        (opc:optim_phases_config) (p:nnrc) :
+    tnnrc_rewrites_to p (nnrc_run_phases opc p).
+  Proof.
+    revert p; induction opc as [|[[phaseName optims] n] opc IH]; intros p; simpl.
+    - reflexivity.
+    - etransitivity; [ | apply IH ].
+      apply run_phase_correctness.
+      + intros. apply tnnrc_map_deep_correctness; auto.
+      + apply tnnrc_optim_list_correct.
+  Qed.
+
+  (** Without a phase of that name, nothing changes. *)
+  Lemma nnrc_run_phases_size
+        {fruntime:foreign_runtime} {logger:optimizer_logger string nnrc}
+        (opc:optim_phases_config) (p:nnrc) :
+    Forall (fun ph => ~ (fst (fst ph) = nnrc_loops_phase_name)) opc ->
+    nnrc_run_phases opc p = run_phases tnnrc_map_deep nnrc_size tnnrc_optim_list opc p.
+  Proof.
+    revert p; induction opc as [|[[phaseName optims] n] opc IH]; intros p H; simpl.
+    - reflexivity.
+    - inversion H as [|? ? Hname Hopc]; subst; simpl in Hname.
+      unfold nnrc_phase_cost.
+      destruct (string_dec phaseName nnrc_loops_phase_name); [ contradiction | ].
+      apply IH; exact Hopc.
+  Qed.
+
   (* *************************** *)
   Definition nnrc_optim_top 
              {fruntime:foreign_runtime}
