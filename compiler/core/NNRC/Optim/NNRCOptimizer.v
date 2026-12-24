@@ -1159,6 +1159,30 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tsame_branches_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tsame_branches_fun e).
+  Proof.
+    destruct e; simpl; try reflexivity.
+    - match_destr; try reflexivity.
+      unfold Equivalence.equiv in *; subst.
+      apply tnnrc_if_same_arrow.
+    - match_destr; try reflexivity.
+      unfold Equivalence.equiv in *; subst.
+      match_destr; try reflexivity.
+      match_destr; try reflexivity.
+      apply tnnrc_either_same_arrow; assumption.
+  Qed.
+
+  Definition tsame_branches_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/either same" (* name *)
+         "Replace a choice between two equal branches by that branch" (* description *)
+         "tsame_branches_fun" (* lemma name *)
+         tsame_branches_fun (* lemma *).
+
+  Definition tsame_branches_step_correct {model:basic_model}
+    := mkOptimizerStepModel tsame_branches_step tsame_branches_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1192,6 +1216,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tsame_branches_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1226,6 +1251,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tsame_branches_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}

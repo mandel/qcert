@@ -1392,6 +1392,49 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (* A test whose two branches are equal is that branch. Typed only: untyped,
+     the condition may have no value. *)
+  Lemma tnnrc_if_same_arrow (c e:nnrc) :
+    NNRCIf c e e ⇒ᶜ e.
+  Proof.
+    red; intros ? ? ? typ.
+    unfold nnrc_type, nnrc_eval in *.
+    simpl in typ.
+    nnrc_core_inverter.
+    split.
+    - assumption.
+    - intros.
+      simpl.
+      nnrc_core_input_well_typed.
+      dtype_inverter.
+      simpl.
+      repeat match goal with b : bool |- _ => destruct b end; reflexivity.
+  Qed.
+
+  (* Same for either, when the branch does not use the bound variables. *)
+  Lemma tnnrc_either_same_arrow (c:nnrc) xl xr (e:nnrc) :
+    ~ In xl (nnrc_free_vars e) ->
+    ~ In xr (nnrc_free_vars e) ->
+    NNRCEither c xl e xr e ⇒ᶜ e.
+  Proof.
+    intros ninl ninr.
+    red; intros τcenv τenv τout typ.
+    unfold nnrc_type, nnrc_eval in *.
+    simpl in typ.
+    nnrc_core_inverter.
+    split.
+    - apply (@nnrc_type_remove_free_env _ τcenv nil xl τl τenv e τout ninl).
+      exact H7.
+    - intros.
+      simpl.
+      nnrc_core_input_well_typed.
+      pose proof (@nnrc_eval_remove_free_env _ brand_relation_brands cenv nil) as rem.
+      unfold nnrc_eval in rem; simpl in rem.
+      apply data_type_Either_inv in τout0.
+      destruct τout0 as [[dl [? ?]]|[dr [? ?]]]; subst.
+      + apply rem; assumption.
+      + apply rem; assumption.
+  Qed.
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
