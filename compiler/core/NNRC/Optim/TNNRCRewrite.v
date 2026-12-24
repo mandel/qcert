@@ -1392,6 +1392,257 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+
+  (** ** Loop invariants *)
+
+  Local Ltac grab e T :=
+    match goal with H : nnrc_core_type _ _ (nnrc_to_nnrc_base e) _ |- _ => rename H into T end.
+
+  (** Typed version of the extraction: the expression taken out has a type
+      [σ], and the rest keeps its type when [v] has type [σ] *)
+  Lemma nnrc_extract_invariant_type v (e:nnrc) bound f e' :
+    nnrc_extract_invariant v bound e = Some (f,e') ->
+    ~ In v (nnrc_free_vars e) ->
+    ~ In v (nnrc_bound_vars e) ->
+    forall τcenv τenv τ,
+      nnrc_type τcenv τenv e τ ->
+      exists σ, nnrc_type τcenv τenv f σ /\ nnrc_type τcenv ((v,σ)::τenv) e' τ.
+  Proof.
+    intros H nfree nbound τcenv.
+    revert bound f e' H nfree nbound.
+    assert (drop: forall Γ σ a τ, ~ In v (nnrc_free_vars a) ->
+               nnrc_type τcenv Γ a τ -> nnrc_type τcenv ((v,σ)::Γ) a τ)
+      by (intros Γ σ a τ nin; exact (proj2 (nnrc_type_remove_free_env nil v σ Γ a τ nin))).
+    assert (keep: forall Γ σ a τ x τx,
+               v <> x ->
+               ~ In v (remove string_eqdec x (nnrc_free_vars a)) ->
+               nnrc_type τcenv ((x,τx)::Γ) a τ ->
+               nnrc_type τcenv ((x,τx)::(v,σ)::Γ) a τ).
+    { intros Γ σ a τ x τx neq nin.
+      apply (proj2 (nnrc_type_remove_free_env ((x,τx)::nil) v σ Γ a τ
+                      ltac:(intros inn; apply nin; apply remove_in_neq; congruence))). }
+    assert (under: forall a a' f x,
+               v <> x ->
+               ~ In x (nnrc_free_vars f) ->
+               (forall Γ τ, nnrc_type τcenv Γ a τ ->
+                            exists σ, nnrc_type τcenv Γ f σ /\ nnrc_type τcenv ((v,σ)::Γ) a' τ) ->
+               forall Γ τx τ,
+                 nnrc_type τcenv ((x,τx)::Γ) a τ ->
+                 exists σ, nnrc_type τcenv Γ f σ /\ nnrc_type τcenv ((x,τx)::(v,σ)::Γ) a' τ).
+    { intros a a' f x neq nin IH Γ τx τ typ.
+      destruct (IH _ _ typ) as [σ [tf ta]].
+      exists σ; split.
+      - exact (proj1 (nnrc_type_remove_free_env nil x τx Γ f σ nin) tf).
+      - refine (proj1 (nnrc_type_lookup_equiv_prop _ _ eq_refl _ _ _ _ _ eq_refl _ _ eq_refl) ta).
+        intros y; simpl.
+        destruct (string_eqdec y v); destruct (string_eqdec y x); congruence. }
+    induction e; intros bound f' e' H nfree nbound Γ τ typ;
+      nnrc_extract_cases H;
+      try (exists τ; split; [exact typ | ];
+           unfold nnrc_type; simpl; constructor; simpl; dest_eqdec; congruence);
+      simpl in nfree, nbound.
+    all: repeat rewrite in_app_iff in nfree; repeat (rewrite in_app_iff in nbound || simpl in nbound).
+    all: assert (nb: forall x r e2 e2', nnrc_extract_invariant v (x::r) e2 = Some (f',e2') ->
+                    ~ In x (nnrc_free_vars f'))
+      by (intros x r a a' E; exact (nnrc_extract_invariant_not_bound v a _ _ _ E x (in_eq _ _))).
+    - (* binop, left *)
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      destruct (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) Γ _ T1) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e2 _ ltac:(tauto) T2) as D.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* binop, right *)
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      destruct (IHe2 _ _ _ ext0 ltac:(tauto) ltac:(tauto) Γ _ T2) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* unop *)
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e T.
+      destruct (IHe _ _ _ ext nfree nbound Γ _ T) as [σ [tf te]].
+      exists σ; split; trivial.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* let, bound expression *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      destruct (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) Γ _ T1) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (keep Γ σ e2 _ x _ neq ltac:(tauto) T2) as K.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* let, body *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      assert (nine2: ~ In v (nnrc_free_vars e2))
+        by (intro; apply nfree; right; apply remove_in_neq; congruence).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      destruct (under e2 n0 f' x neq (nb _ _ _ _ ext0)
+                      (IHe2 _ _ _ ext0 nine2 ltac:(tauto)) Γ _ _ T2) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* for, collection *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      destruct (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) Γ _ T1) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (keep Γ σ e2 _ x _ neq ltac:(tauto) T2) as K.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* for, body *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      assert (nine2: ~ In v (nnrc_free_vars e2))
+        by (intro; apply nfree; right; apply remove_in_neq; congruence).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      destruct (under e2 n0 f' x neq (nb _ _ _ _ ext0)
+                      (IHe2 _ _ _ ext0 nine2 ltac:(tauto)) Γ _ _ T2) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* if, condition *)
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      grab e3 T3.
+      destruct (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) Γ _ T1) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e2 _ ltac:(tauto) T2) as D2.
+      pose proof (drop Γ σ e3 _ ltac:(tauto) T3) as D3.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* if, then *)
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      grab e3 T3.
+      destruct (IHe2 _ _ _ ext0 ltac:(tauto) ltac:(tauto) Γ _ T2) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D1.
+      pose proof (drop Γ σ e3 _ ltac:(tauto) T3) as D3.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* if, else *)
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      grab e3 T3.
+      destruct (IHe3 _ _ _ ext1 ltac:(tauto) ltac:(tauto) Γ _ T3) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D1.
+      pose proof (drop Γ σ e2 _ ltac:(tauto) T2) as D2.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* either, scrutinee *)
+      rename v0 into xl, v1 into xr.
+      assert (neql: v <> xl) by (intro; subst; tauto).
+      assert (neqr: v <> xr) by (intro; subst; tauto).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      grab e3 T3.
+      destruct (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) Γ _ T1) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (keep Γ σ e2 _ xl _ neql ltac:(tauto) T2) as Kl.
+      pose proof (keep Γ σ e3 _ xr _ neqr ltac:(tauto) T3) as Kr.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* either, left branch *)
+      rename v0 into xl, v1 into xr.
+      assert (neql: v <> xl) by (intro; subst; tauto).
+      assert (neqr: v <> xr) by (intro; subst; tauto).
+      assert (nine2: ~ In v (nnrc_free_vars e2))
+        by (intro; apply nfree; right; left; apply remove_in_neq; congruence).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      grab e3 T3.
+      destruct (under e2 n0 f' xl neql (nb _ _ _ _ ext0)
+                      (IHe2 _ _ _ ext0 nine2 ltac:(tauto)) Γ _ _ T2) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D.
+      pose proof (keep Γ σ e3 _ xr _ neqr ltac:(tauto) T3) as Kr.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* either, right branch *)
+      rename v0 into xl, v1 into xr.
+      assert (neql: v <> xl) by (intro; subst; tauto).
+      assert (neqr: v <> xr) by (intro; subst; tauto).
+      assert (nine3: ~ In v (nnrc_free_vars e3))
+        by (intro; apply nfree; right; right; apply remove_in_neq; congruence).
+      unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      grab e1 T1.
+      grab e2 T2.
+      grab e3 T3.
+      destruct (under e3 n0 f' xr neqr (nb _ _ _ _ ext1)
+                      (IHe3 _ _ _ ext1 nine3 ltac:(tauto)) Γ _ _ T3) as [σ [tf te]].
+      exists σ; split; trivial.
+      pose proof (drop Γ σ e1 _ ltac:(tauto) T1) as D.
+      pose proof (keep Γ σ e2 _ xl _ neql ltac:(tauto) T2) as Kl.
+      unfold nnrc_type in *; simpl; econstructor; eauto.
+    - (* group by *)
+      destruct (type_NNRCGroupBy_inv _ _ _ _ _ typ) as [k [τl [pf [eqτ [subl te1]]]]]; subst τ.
+      destruct (IHe _ _ _ ext nfree nbound Γ _ te1) as [σ [tf te]].
+      exists σ; split; trivial.
+      apply type_NNRCGroupBy; trivial.
+  Qed.
+
+  (* { e₂ | x ∈ e₁ } ≡ let v := f in { e₂' | x ∈ e₁ } when f does not depend on x *)
+  Lemma tfor_invariant_arrow v x e1 e2 f e2' :
+    ~ In v (nnrc_free_vars (NNRCFor x e1 e2)) ->
+    ~ In v (nnrc_bound_vars (NNRCFor x e1 e2)) ->
+    nnrc_extract_invariant v (x::nil) e2 = Some (f,e2') ->
+    tnnrc_rewrites_to (NNRCFor x e1 e2) (NNRCLet v f (NNRCFor x e1 e2')).
+  Proof.
+    intros nfree nbound ext τcenv τenv τout typ.
+    pose proof nfree as nfree'; pose proof nbound as nbound'.
+    simpl in nfree', nbound'.
+    rewrite in_app_iff in nfree'.
+    rewrite in_app_iff in nbound'.
+    assert (neq: v <> x) by (intro; subst; tauto).
+    assert (nine2: ~ In v (nnrc_free_vars e2))
+      by (intro; apply nfree'; right; apply remove_in_neq; congruence).
+    assert (nxf: ~ In x (nnrc_free_vars f))
+      by exact (nnrc_extract_invariant_not_bound _ _ _ _ _ ext x (in_eq _ _)).
+    unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+    destruct (nnrc_extract_invariant_type v e2 _ _ _ ext nine2 ltac:(tauto) _ _ _ H5)
+      as [σ [tf te]].
+    apply (proj1 (nnrc_type_remove_free_env nil x τ₁ τenv f σ nxf)) in tf; simpl in tf.
+    assert (te1: nnrc_type τcenv ((v,σ)::τenv) e1 (Coll τ₁))
+      by (apply (proj2 (nnrc_type_remove_free_env nil v σ τenv e1 (Coll τ₁) ltac:(tauto))); exact H4).
+    assert (te2: nnrc_type τcenv ((x,τ₁)::(v,σ)::τenv) e2' τ₂).
+    { refine (proj1 (nnrc_type_lookup_equiv_prop _ _ eq_refl _ _ _ _ _ eq_refl _ _ eq_refl) te).
+      intros y; simpl.
+      destruct (string_eqdec y v); destruct (string_eqdec y x); congruence. }
+    split.
+    - unfold nnrc_type in *; simpl; econstructor; [exact tf | econstructor; eassumption].
+    - intros cenv env tcenv tenv.
+      destruct (typed_nnrc_yields_typed_data cenv env τenv f tcenv tenv tf) as [d [evf _]].
+      symmetry; exact (nnrc_for_invariant_eval v x e1 e2 f e2' nfree nbound ext _ _ _ _ evf).
+  Qed.
+
+  (* ♯flatten(let x := e₁ in e₂) ≡ let x := e₁ in ♯flatten(e₂) *)
+  Lemma tnnrc_flatten_let_arrow x (e1 e2:nnrc) :
+    tnnrc_rewrites_to (NNRCUnop OpFlatten (NNRCLet x e1 e2))
+                      (NNRCLet x e1 (NNRCUnop OpFlatten e2)).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_flatten_let.
+    - intros τcenv τenv τout typ.
+      unfold nnrc_type in *; simpl in *.
+      inversion typ; subst.
+      match goal with H : nnrc_core_type _ _ (NNRCLet _ _ _) _ |- _ => inversion H; subst end.
+      econstructor; [eassumption | econstructor; eassumption].
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

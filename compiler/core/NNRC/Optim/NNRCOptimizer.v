@@ -1145,6 +1145,51 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** for invariant: a sub-expression of the body of a loop that contains a
+      loop and does not depend on the iteration is computed once, before
+      the loop. The second case lets the new let out of a flatten, so that
+      it does not come between the flatten and the loop. *)
+  Definition tfor_invariant_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCFor x e1 e2 =>
+      let v := really_fresh_in nnrc_unshadow_sep "tinv$" nil e in
+      match nnrc_extract_invariant v (x::nil) e2 with
+      | Some (f,e2') => NNRCLet v f (NNRCFor x e1 e2')
+      | None => e
+      end
+    | NNRCUnop OpFlatten (NNRCLet x e1 (NNRCFor y e2 e3)) =>
+      NNRCLet x e1 (NNRCUnop OpFlatten (NNRCFor y e2 e3))
+    | _ => e
+    end.
+
+  Lemma tfor_invariant_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_invariant_fun e).
+  Proof.
+    destruct e; simpl; try reflexivity.
+    - destruct u; try reflexivity.
+      destruct e; try reflexivity.
+      destruct e2; try reflexivity.
+      apply tnnrc_flatten_let_arrow.
+    - match goal with
+      | |- context [nnrc_extract_invariant ?w ?b ?a] =>
+        destruct (nnrc_extract_invariant w b a) as [[f e2'] | ] eqn:ext; try reflexivity
+      end.
+      destruct (really_fresh_is_really_fresh
+                  (sep:=nnrc_unshadow_sep) (oldvar:="tinv$"%string)
+                  nil (NNRCFor v e1 e2) _ eq_refl) as [_ [nfree nbound]].
+      apply tfor_invariant_arrow; assumption.
+  Qed.
+
+  Definition tfor_invariant_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for invariant" (* name *)
+         "Compute a loop-independent sub-expression that contains a loop once, before the loop" (* description *)
+         "tfor_invariant_fun" (* lemma name *)
+         tfor_invariant_fun (* lemma *).
+
+  Definition tfor_invariant_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_invariant_step tfor_invariant_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1178,6 +1223,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tfor_invariant_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1212,6 +1258,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tfor_invariant_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
@@ -1232,13 +1279,87 @@ Section NNRCOptimizer.
     apply eq_refl.
   Qed.
 
+  (** ** A cost that counts what loops repeat
+
+      [nnrc_size] does not change when a test moves out of a loop, so
+      [iter_cost] discards the rewrites that only do that. In
+      [nnrc_loop_cost], a node below [n] loop bodies counts [n+1]. *)
+
+  Fixpoint nnrc_loop_cost_at {fruntime:foreign_runtime} (depth:nat) (e:nnrc) : nat :=
+    match e with
+    | NNRCGetConstant _ => depth
+    | NNRCVar _ => depth
+    | NNRCConst _ => depth
+    | NNRCBinop _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCUnop _ e1 => depth + nnrc_loop_cost_at depth e1
+    | NNRCLet _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCFor _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at (S depth) e2
+    | NNRCIf e1 e2 e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCEither e1 _ e2 _ e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCGroupBy _ _ e1 => depth + nnrc_loop_cost_at depth e1
+    end.
+
+  Definition nnrc_loop_cost {fruntime:foreign_runtime} (e:nnrc) : nat :=
+    nnrc_loop_cost_at 1 e.
+
+  (** The cost used by a phase is chosen by the name of the phase: the
+      phase that moves computations out of loops needs [nnrc_loop_cost],
+      every other phase keeps [nnrc_size]. *)
+
+  Definition nnrc_loops_phase_name : string := "[nnrc] loops".
+
+  Definition nnrc_phase_cost {fruntime:foreign_runtime} (phaseName:string) : nnrc -> nat :=
+    if string_dec phaseName nnrc_loops_phase_name then nnrc_loop_cost else nnrc_size.
+
+  Fixpoint nnrc_run_phases
+           {fruntime:foreign_runtime}
+           {logger:optimizer_logger string nnrc}
+           (opc:optim_phases_config) (q:nnrc) : nnrc :=
+    match opc with
+    | nil => q
+    | (phaseName,optims,iterationsBetweenCostCheck) :: opc' =>
+      nnrc_run_phases opc'
+        (run_phase tnnrc_map_deep (nnrc_phase_cost phaseName) tnnrc_optim_list
+                   phaseName optims iterationsBetweenCostCheck q)
+    end.
+
+  Lemma nnrc_run_phases_correctness
+        {model:basic_model} {logger:optimizer_logger string nnrc}
+        (opc:optim_phases_config) (p:nnrc) :
+    tnnrc_rewrites_to p (nnrc_run_phases opc p).
+  Proof.
+    revert p; induction opc as [|[[phaseName optims] n] opc IH]; intros p; simpl.
+    - reflexivity.
+    - etransitivity; [ | apply IH ].
+      apply run_phase_correctness.
+      + intros. apply tnnrc_map_deep_correctness; auto.
+      + apply tnnrc_optim_list_correct.
+  Qed.
+
+  (** Without a phase of that name, nothing changes. *)
+  Lemma nnrc_run_phases_size
+        {fruntime:foreign_runtime} {logger:optimizer_logger string nnrc}
+        (opc:optim_phases_config) (p:nnrc) :
+    Forall (fun ph => ~ (fst (fst ph) = nnrc_loops_phase_name)) opc ->
+    nnrc_run_phases opc p = run_phases tnnrc_map_deep nnrc_size tnnrc_optim_list opc p.
+  Proof.
+    revert p; induction opc as [|[[phaseName optims] n] opc IH]; intros p H; simpl.
+    - reflexivity.
+    - inversion H as [|? ? Hname Hopc]; subst; simpl in Hname.
+      unfold nnrc_phase_cost.
+      destruct (string_dec phaseName nnrc_loops_phase_name); [ contradiction | ].
+      apply IH; exact Hopc.
+  Qed.
+
   (* *************************** *)
   Definition nnrc_optim_top 
              {fruntime:foreign_runtime}
              {logger:optimizer_logger string nnrc}
              (opc:optim_phases_config)
     : nnrc -> nnrc :=
-    run_phases tnnrc_map_deep nnrc_size tnnrc_optim_list opc.
+    nnrc_run_phases opc.
 
   Lemma nnrc_optim_top_correctness
         {model:basic_model} {logger:optimizer_logger string nnrc}
@@ -1247,9 +1368,7 @@ Section NNRCOptimizer.
     tnnrc_rewrites_to p (nnrc_optim_top opc p).
   Proof.
     unfold nnrc_optim_top.
-    apply run_phases_correctness.
-    - intros. apply tnnrc_map_deep_correctness; auto.
-    - apply tnnrc_optim_list_correct.
+    apply nnrc_run_phases_correctness.
   Qed.
 
   Section default.
@@ -1294,8 +1413,22 @@ Section NNRCOptimizer.
       vm_compute; trivial.
     Qed.
   
+    (** The steps that move computations out of loops run in a phase of
+        their own, after the default one: before the loops are fused, they
+        would keep the collections that the fusion removes. *)
+    Definition nnrc_loops_optim_list {fruntime:foreign_runtime} : list string
+      := nnrc_default_optim_list ++ [ optim_step_name tfor_invariant_step ].
+
+    Remark nnrc_loops_optim_list_all_valid {fruntime:foreign_runtime}
+      : valid_optims tnnrc_optim_list nnrc_loops_optim_list = (nnrc_loops_optim_list,nil).
+    Proof.
+      vm_compute; trivial.
+    Qed.
+
     Definition default_nnrc_optim_phases {fruntime:foreign_runtime} :=
-      ("[nnrc] default"%string,nnrc_default_optim_list,10)::nil.
+      ("[nnrc] default"%string,nnrc_default_optim_list,10)
+        :: (nnrc_loops_phase_name,nnrc_loops_optim_list,10)
+        :: nil.
 
   End default.
   
