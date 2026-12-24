@@ -265,7 +265,9 @@ function iterColl(b, f) {
 	  f(content[i]);
   }
 }
-function distinct(b) {
+/* distinct comparing all pairs, for values without a key.  It keeps the last
+ * occurrence of each value. */
+function distinctScan(b) {
   const result = [ ];
   const content = unboxColl(b);
   for (let i = 0; i < collLength(b); i=i+1) {
@@ -275,6 +277,24 @@ function distinct(b) {
       if (equal(v,content[j])) { dup = true; break; }
     }
     if (!(dup)) { result.push(v); } else { dup = false; }
+  }
+  return boxColl(result);
+}
+/* distinctScan with a table from keys to positions */
+function distinct(b) {
+  const content = unboxColl(b);
+  const length = collLength(b);
+  const keys = valueKeys(content, length);
+  if (keys === null) {
+    return distinctScan(b);
+  }
+  const last = new Map();
+  for (let i = 0; i < length; i=i+1) {
+    last.set(keys[i], i);
+  }
+  const result = [ ];
+  for (let i = 0; i < length; i=i+1) {
+    if (last.get(keys[i]) === i) { result.push(content[i]); }
   }
   return boxColl(result);
 }
@@ -434,6 +454,60 @@ function simpleKey(v) {
   }
   return null;
 }
+/* The key of a value: a string such that two values have the same key exactly
+ * when they are equal.  The values with a key are null, the simple ones above,
+ * and the records (such as $left, $right and dates) of values with a key.
+ * Returns null for any other value: NaN, a collection or an array, undefined.
+ * A value equal to one with a key has a key.
+ *
+ * As equal, a record does not depend on the order of its fields.  Each part of
+ * the key says where it ends (a number by ";", a string or a field name by its
+ * length, a record by "}"), so that two different values have different keys. */
+function valueKey(v) {
+  if (v === null) {
+    return 'n';
+  }
+  if (typeof v === 'object') {
+    if ({}.toString.apply(v) !== '[object Object]' || isBoxColl(v)) {
+      return null;
+    }
+    const names = [ ];
+    for (const name in v) { names.push(name); } /* the fields that compare sees */
+    names.sort();
+    let key = '{';
+    for (const name of names) {
+      const k = valueKey(v[name]);
+      if (k === null) {
+        return null;
+      }
+      key += name.length + ':' + name + k;
+    }
+    return key + '}';
+  }
+  const simple = simpleKey(v);
+  if (simple === null) {
+    return null;
+  }
+  switch (typeof v) {
+  case 'bigint': return 'i' + v + ';';
+  case 'number': return 'f' + v + ';'; /* -0 is written as 0 */
+  case 'string': return 's' + v.length + ':' + v;
+  default: return v ? 'T' : 'F';
+  }
+}
+/* The keys of the first `length` elements of an array, or null when one of them
+ * has no key. */
+function valueKeys(content, length) {
+  const keys = [ ];
+  for (let i = 0; i < length; i=i+1) {
+    const k = valueKey(content[i]);
+    if (k === null) {
+      return null;
+    }
+    keys.push(k);
+  }
+  return keys;
+}
 /* The index of the field s of an array: for each kind, a map from a value to the
  * positions, in ascending order, among the first `indexed` ones. */
 function bagIndex(content, s) {
@@ -514,7 +588,9 @@ function groupByOfKey(l,k,keysf) {
   });
   return boxColl(result);
 }
-function groupByNested(l,keysf) {
+/* groupByNested comparing all keys, for keys without a key in the sense of
+ * valueKey */
+function groupByNestedScan(l,keysf) {
   const keys = unboxColl(distinct(boxColl(l.map(keysf))));
   const result = [ ];
   keys.forEach((k) => {
@@ -522,7 +598,34 @@ function groupByNested(l,keysf) {
   });
   return result;
 }
-function groupBy(g,kl,l) {
+/* groupByNestedScan in one pass: the groups in the order of the last occurrence
+ * of their keys, each with the keys of that occurrence, as distinct does. */
+function groupByNested(l,keysf) {
+  const keys = l.map(keysf);
+  const texts = valueKeys(keys, keys.length);
+  if (texts === null) {
+    return groupByNestedScan(l,keysf);
+  }
+  const groups = new Map();
+  for (let i = 0; i < l.length; i=i+1) {
+    const group = groups.get(texts[i]);
+    if (group === undefined) {
+      groups.set(texts[i], { last: i, elements: [ l[i] ] });
+    } else {
+      group.last = i;
+      group.elements.push(l[i]);
+    }
+  }
+  const result = [ ];
+  for (let i = 0; i < l.length; i=i+1) {
+    const group = groups.get(texts[i]);
+    if (group.last === i) {
+      result.push({ 'keys': keys[i], 'group' : boxColl(group.elements) });
+    }
+  }
+  return result;
+}
+function groupByWith(nested,g,kl,l) {
   l = unboxColl(l).slice(0, collLength(l));
   kl = unboxColl(kl).slice(0, collLength(kl));
   // g is partition name
@@ -531,7 +634,7 @@ function groupBy(g,kl,l) {
   const keysf = function (j) {
     return recProject(j,kl);
   };
-  const grouped = groupByNested(l,keysf);
+  const grouped = nested(l,keysf);
   const result = [ ];
   grouped.forEach((x) => {
     const gRec = {};
@@ -539,6 +642,12 @@ function groupBy(g,kl,l) {
     result.push(recConcat(x.keys, gRec));
   });
   return boxColl(result);
+}
+function groupBy(g,kl,l) {
+  return groupByWith(groupByNested,g,kl,l);
+}
+function groupByScan(g,kl,l) {
+  return groupByWith(groupByNestedScan,g,kl,l);
 }
 
 /* String */
