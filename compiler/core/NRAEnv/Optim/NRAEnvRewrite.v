@@ -1936,6 +1936,66 @@ Section ROptimEnv.
   all: apply OL; intros y; destruct y; try reflexivity; first [exact (eq_sym (Ed1 _ _)) | exact (eq_sym (Ed2 _ _))].
   Qed.
 
+  (* The innermost application of bool3_template,
+       (cNRAEnvEither ID (Right ID)) applied to n2,
+     is only evaluated inside the branch where the enclosing
+     (cNRAEnvEither _ _) applied to n2 has already found the value of n2
+     to be a dleft.  When n2 ignores ID, both evaluations of n2 (same
+     environment) yield that same dleft, so the Right branch is dead and
+     can be replaced by any expression d.  That branch is what makes the
+     template untypable for b = OpAnd and b = OpOr (it forces the second
+     operand of b to be an Either). *)
+
+  Definition bool3_template_dead
+             (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2 d:nraenv_core) : nraenv_core :=
+    cNRAEnvApp
+      (cNRAEnvEither
+         (cNRAEnvApp
+            (cNRAEnvEither
+               (cNRAEnvApp
+                  (cNRAEnvEither
+                     (cNRAEnvUnop OpLeft
+                                  (cNRAEnvBinop b cNRAEnvID
+                                                (cNRAEnvApp (cNRAEnvEither cNRAEnvID d) n2)))
+                     (cNRAEnvUnop OpRight cNRAEnvID))
+                  n1)
+               (cNRAEnvApp
+                  (cNRAEnvEither cNRAEnvID d1)
+                  (cNRAEnvBinop OpBagNth
+                                (cNRAEnvSelect (cNRAEnvEither f1 e1) (cNRAEnvUnop OpBag n1))
+                                (cNRAEnvConst (dnat Z0)))))
+            n2)
+         (cNRAEnvApp
+            (cNRAEnvEither
+               (cNRAEnvApp
+                  (cNRAEnvEither cNRAEnvID d2)
+                  (cNRAEnvBinop OpBagNth
+                                (cNRAEnvSelect (cNRAEnvEither f2 e2) (cNRAEnvUnop OpBag n2))
+                                (cNRAEnvConst (dnat Z0))))
+               d3)
+            n2))
+      n1.
+
+  Lemma bool3_dead_right
+        (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2 d:nraenv_core) :
+    nraenv_core_ignores_id n2 ->
+    bool3_template b f1 e1 d1 f2 e2 d2 d3 n1 n2
+    ≡ₑ bool3_template_dead b f1 e1 d1 f2 e2 d2 d3 n1 n2 d.
+  Proof.
+  intros Hn2.
+  unfold nraenv_core_eq; intros h c dn_c env dn_env x dn_x.
+  assert (E2: exists v2, forall y, nraenv_core_eval h c n2 env y = v2) by (exists (nraenv_core_eval h c n2 env x); intros; apply nraenv_core_ignores_id_swap; auto).
+  destruct E2 as [v2 E2].
+  unfold bool3_template, bool3_template_dead. simpl.
+  destruct (nraenv_core_eval h c n1 env x) as [a | ]; [ | reflexivity].
+  simpl.
+  destruct a; simpl; try reflexivity.
+  all: rewrite !E2; destruct v2 as [a2 | ]; [ | reflexivity].
+  all: simpl; destruct a2; simpl; try reflexivity.
+  all: destruct (nraenv_core_eval h c n1 env _) as [v | ]; [ | reflexivity].
+  all: destruct v; simpl; rewrite ?E2; reflexivity.
+  Qed.
+
   (** Some optimizations are best seen through outlining -- the 
        opposite of inlining.  This allows sharing of common sub-expressions.
        To enable this, we first define the "last" part of a computation.
