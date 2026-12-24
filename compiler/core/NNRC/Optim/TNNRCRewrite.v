@@ -1392,6 +1392,56 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (* A conjunction or a disjunction with a constant. Typed only: untyped, the
+     other operand may have no value, or a value which is not a Boolean. *)
+  Local Ltac tbool_const_prover :=
+    let typ := fresh "typ" in
+    red; intros ? ? ? typ;
+    unfold nnrc_type, nnrc_eval in *;
+    simpl in typ;
+    nnrc_core_inverter;
+    try match goal with H : binary_op_type _ _ _ _ |- _ => invcs H end;
+    split;
+    [ simpl; first [ assumption | constructor; assumption ]
+    | intros; simpl;
+      nnrc_core_input_well_typed;
+      dtype_inverter;
+      simpl;
+      repeat match goal with b : bool |- _ => destruct b end;
+      reflexivity ].
+
+  Lemma tnnrc_and_false_l_arrow (e:nnrc) :
+    NNRCBinop OpAnd (NNRCConst (dbool false)) e ⇒ᶜ NNRCConst (dbool false).
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_and_false_r_arrow (e:nnrc) :
+    NNRCBinop OpAnd e (NNRCConst (dbool false)) ⇒ᶜ NNRCConst (dbool false).
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_and_true_l_arrow (e:nnrc) :
+    NNRCBinop OpAnd (NNRCConst (dbool true)) e ⇒ᶜ e.
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_and_true_r_arrow (e:nnrc) :
+    NNRCBinop OpAnd e (NNRCConst (dbool true)) ⇒ᶜ e.
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_or_true_l_arrow (e:nnrc) :
+    NNRCBinop OpOr (NNRCConst (dbool true)) e ⇒ᶜ NNRCConst (dbool true).
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_or_true_r_arrow (e:nnrc) :
+    NNRCBinop OpOr e (NNRCConst (dbool true)) ⇒ᶜ NNRCConst (dbool true).
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_or_false_l_arrow (e:nnrc) :
+    NNRCBinop OpOr (NNRCConst (dbool false)) e ⇒ᶜ e.
+  Proof. tbool_const_prover. Qed.
+
+  Lemma tnnrc_or_false_r_arrow (e:nnrc) :
+    NNRCBinop OpOr e (NNRCConst (dbool false)) ⇒ᶜ e.
+  Proof. tbool_const_prover. Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
