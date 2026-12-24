@@ -3148,6 +3148,91 @@ destruct p1; simpl; try reflexivity.
   Definition tappenv_over_app_nodup_step_correct {model:basic_model}
     := mkOptimizerStepModel tappenv_over_app_nodup_step tappenv_over_app_nodup_fun_correctness.
 
+  (* dot over a tree of record constructions.
+
+     The existing dot/concat/rec steps resolve a field access on
+     q ⊕ [a: q1] and on [a1: q1] ⊕ q, one constructor at a time, and stop on
+     [a: q1] ⊕ ([b: q2] ⊕ [c: q3]), where the field is on the left of a
+     concatenation that is not a single constructor.  SQLToNRACert builds
+     every row this way (a column renaming is a right-nested concatenation
+     of one-field records), so a projection of the first columns of a table
+     keeps the construction of all of them.
+
+     nraenv_rec_tree_dot a p is Some (Some q) when p is a tree of record
+     constructions (OpRecConcat nodes over OpRec leaves) in which field a is
+     built from q (the rightmost one wins, as in OpRecConcat), Some None
+     when p is such a tree without field a, and None otherwise. *)
+  Fixpoint nraenv_rec_tree_dot {fruntime:foreign_runtime} (a:string) (p:nraenv) : option (option nraenv) :=
+    match p with
+    | NRAEnvUnop (OpRec b) q =>
+      if string_dec a b then Some (Some q) else Some None
+    | NRAEnvBinop OpRecConcat p1 p2 =>
+      match nraenv_rec_tree_dot a p1, nraenv_rec_tree_dot a p2 with
+      | Some _, Some (Some q) => Some (Some q)
+      | Some r1, Some None => Some r1
+      | _, _ => None
+      end
+    | _ => None
+    end.
+
+  Definition tdot_over_rec_tree_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvUnop (OpDot a) (NRAEnvBinop OpRecConcat p1 p2) =>
+      match nraenv_rec_tree_dot a (NRAEnvBinop OpRecConcat p1 p2) with
+      | Some (Some q) => q
+      | _ => p
+      end
+    | _ => p
+    end.
+
+  Lemma nraenv_rec_tree_dot_core_all {fruntime:foreign_runtime} (a:string) (p:nraenv) o :
+    nraenv_rec_tree_dot a p = Some o ->
+    nraenv_core_rec_tree_dot a (nraenv_to_nraenv_core p)
+    = Some (lift nraenv_to_nraenv_core o).
+  Proof.
+    revert o.
+    induction p; simpl; intros o Ho; try discriminate.
+    - destruct b; try discriminate.
+      destruct (nraenv_rec_tree_dot a p1) as [o1| ]; try discriminate.
+      destruct (nraenv_rec_tree_dot a p2) as [o2| ]; try discriminate.
+      rewrite (IHp1 _ eq_refl), (IHp2 _ eq_refl).
+      destruct o2; simpl; inversion Ho; reflexivity.
+    - destruct u; try discriminate.
+      destruct (string_dec a s); inversion Ho; reflexivity.
+  Qed.
+
+  Lemma nraenv_rec_tree_dot_core {fruntime:foreign_runtime} (a:string) (p q:nraenv) :
+    nraenv_rec_tree_dot a p = Some (Some q) ->
+    nraenv_core_rec_tree_dot a (nraenv_to_nraenv_core p)
+    = Some (Some (nraenv_to_nraenv_core q)).
+  Proof.
+    exact (nraenv_rec_tree_dot_core_all a p (Some q)).
+  Qed.
+
+  Lemma tdot_over_rec_tree_fun_correctness {model:basic_model} (p:nraenv) :
+    p ⇒ₓ tdot_over_rec_tree_fun p.
+  Proof.
+    destruct p; try reflexivity.
+    destruct u; try reflexivity.
+    destruct p; try reflexivity.
+    destruct b; try reflexivity.
+    unfold tdot_over_rec_tree_fun.
+    destruct (nraenv_rec_tree_dot s (NRAEnvBinop OpRecConcat p1 p2))
+      as [[q| ]| ] eqn:E; try reflexivity.
+    apply lift_tnraenv_eq_to_tnraenv_core_eq_l.
+    exact (tdot_over_rec_tree_arrow s _ _ (nraenv_rec_tree_dot_core _ _ _ E)).
+  Qed.
+
+  Definition tdot_over_rec_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "dot/rec tree" (* name *)
+         "Simplifies field lookup of a tree of record constructions" (* description *)
+         "tdot_over_rec_tree_fun" (* lemma name *)
+         tdot_over_rec_tree_fun (* lemma *).
+
+  Definition tdot_over_rec_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tdot_over_rec_tree_step tdot_over_rec_tree_fun_correctness.
+
   (* share/null-binop: the laws are null_binop_share (NRAEnvRewrite.v) and
      tnull_binop_share_arrow (TNRAEnvRewrite.v), see there for the
      explanation of the template. null_app is NullApp on nraenv:
@@ -3329,6 +3414,7 @@ destruct p1; simpl; try reflexivity.
         ; tdup_elim_step
         ; tbool3_share_step
         ; tappenv_over_app_nodup_step
+        ; tdot_over_rec_tree_step
         ; tnull_binop_share_step
       ].
 
@@ -3432,6 +3518,7 @@ destruct p1; simpl; try reflexivity.
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
         ; tappenv_over_app_nodup_step_correct
+        ; tdot_over_rec_tree_step_correct
         ; tnull_binop_share_step_correct
       ].
 
@@ -3568,6 +3655,7 @@ destruct p1; simpl; try reflexivity.
       ; optim_step_name tunop_over_either_const_app_step
       ; optim_step_name tunop_over_either_const_step
       ; optim_step_name tmapconcat_over_singleton_step
+      ; optim_step_name tdot_over_rec_tree_step
     ].
 
   Remark nraenv_default_head_optim_list_valid  {fruntime:foreign_runtime}
@@ -3671,6 +3759,7 @@ destruct p1; simpl; try reflexivity.
       ; optim_step_name tunop_over_either_const_app_step
       ; optim_step_name tunop_over_either_const_step
       ; optim_step_name tmapconcat_over_singleton_step
+      ; optim_step_name tdot_over_rec_tree_step
     ].
 
     Remark nraenv_default_tail_optim_list_valid  {fruntime:foreign_runtime}
