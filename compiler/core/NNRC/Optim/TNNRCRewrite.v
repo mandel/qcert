@@ -16,6 +16,8 @@
 
 Require Import String.
 Require Import BinInt.
+Require Bool.
+Require Import Lia.
 Require Import List.
 Require Import ListSet.
 Require Import Arith.
@@ -1392,6 +1394,533 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (** ** Guards (see [nnrc_guard] in NNRCRewrite) *)
+
+  (** The variables that a well typed guard adds to the environment. *)
+  Definition tnnrc_guard_type (τcenv Γ:tbindings) (g:nnrc_guard) (δ:tbindings) : Prop :=
+    match g with
+    | GuardThen e1 | GuardElse e1 => nnrc_type τcenv Γ e1 Bool /\ δ = nil
+    | GuardLeft e1 xl _ =>
+      exists τl τr, nnrc_type τcenv Γ e1 (Either τl τr) /\ δ = (xl,τl)::nil
+    | GuardRight e1 _ xr =>
+      exists τl τr, nnrc_type τcenv Γ e1 (Either τl τr) /\ δ = (xr,τr)::nil
+    | GuardLet x e1 => exists σ, nnrc_type τcenv Γ e1 σ /\ δ = (x,σ)::nil
+    end.
+
+  (** A test guard also has the empty bag as a result. *)
+  Definition tnnrc_guard_result (g:nnrc_guard) (τ:rtype) : Prop :=
+    match g with
+    | GuardLet _ _ => True
+    | _ => data_type (dcoll nil) τ
+    end.
+
+  (** What a guard does: [None] fails, [Some None] is the empty bag, and
+      [Some (Some δ)] runs the expression below with [δ] added. *)
+  Definition nnrc_guard_run (cenv env:bindings) (g:nnrc_guard)
+    : option (option bindings) :=
+    match g with
+    | GuardThen e1 =>
+      match @nnrc_eval _ brand_relation_brands cenv env e1 with
+      | Some (dbool true) => Some (Some nil)
+      | Some (dbool false) => Some None
+      | _ => None
+      end
+    | GuardElse e1 =>
+      match @nnrc_eval _ brand_relation_brands cenv env e1 with
+      | Some (dbool true) => Some None
+      | Some (dbool false) => Some (Some nil)
+      | _ => None
+      end
+    | GuardLeft e1 xl _ =>
+      match @nnrc_eval _ brand_relation_brands cenv env e1 with
+      | Some (dleft d) => Some (Some ((xl,d)::nil))
+      | Some (dright _) => Some None
+      | _ => None
+      end
+    | GuardRight e1 _ xr =>
+      match @nnrc_eval _ brand_relation_brands cenv env e1 with
+      | Some (dleft _) => Some None
+      | Some (dright d) => Some (Some ((xr,d)::nil))
+      | _ => None
+      end
+    | GuardLet x e1 =>
+      match @nnrc_eval _ brand_relation_brands cenv env e1 with
+      | Some d => Some (Some ((x,d)::nil))
+      | None => None
+      end
+    end.
+
+  Lemma nnrc_guard_plug_eval cenv env g e :
+    @nnrc_eval _ brand_relation_brands cenv env (nnrc_guard_plug g e)
+    = match nnrc_guard_run cenv env g with
+      | None => None
+      | Some None => Some (dcoll nil)
+      | Some (Some δ) => @nnrc_eval _ brand_relation_brands cenv (δ ++ env) e
+      end.
+  Proof.
+    unfold nnrc_eval.
+    destruct g; simpl; unfold nnrc_eval, olift;
+      destruct (nnrc_core_eval brand_relation_brands cenv env (nnrc_to_nnrc_base n))
+      as [d| ]; trivial; destruct d; trivial.
+    all: destruct b; reflexivity.
+  Qed.
+
+  Lemma tnnrc_guard_plug_type_inv τcenv Γ g e τ :
+    nnrc_type τcenv Γ (nnrc_guard_plug g e) τ ->
+    exists δ, tnnrc_guard_type τcenv Γ g δ
+              /\ tnnrc_guard_result g τ
+              /\ nnrc_type τcenv (δ ++ Γ) e τ.
+  Proof.
+    unfold tnnrc_guard_type, tnnrc_guard_result, nnrc_type.
+    destruct g; simpl; intros typ; inversion typ; subst; simpl;
+      try match goal with
+          | [ H : nnrc_core_type _ _ (NNRCConst _) _ |- _ ] =>
+            inversion H; subst
+          end.
+    - exists nil; simpl; repeat split; trivial.
+    - exists nil; simpl; repeat split; trivial.
+    - eexists ((v,_)::nil); simpl; repeat split; eauto.
+    - eexists ((v0,_)::nil); simpl; repeat split; eauto.
+    - eexists ((v,_)::nil); simpl; repeat split; eauto.
+  Qed.
+
+  Lemma tnnrc_guard_plug_type τcenv Γ g δ e τ :
+    tnnrc_guard_type τcenv Γ g δ ->
+    tnnrc_guard_result g τ ->
+    nnrc_type τcenv (δ ++ Γ) e τ ->
+    nnrc_type τcenv Γ (nnrc_guard_plug g e) τ.
+  Proof.
+    unfold tnnrc_guard_type, tnnrc_guard_result, nnrc_type.
+    destruct g; simpl.
+    - intros [? ?] ? ?; subst; simpl in *.
+      econstructor; eauto. constructor; trivial.
+    - intros [? ?] ? ?; subst; simpl in *.
+      econstructor; eauto. constructor; trivial.
+    - intros (τl&τr&?&?) ? ?; subst; simpl in *.
+      econstructor; eauto. constructor; trivial.
+    - intros (τl&τr&?&?) ? ?; subst; simpl in *.
+      econstructor; eauto. constructor; trivial.
+    - intros (σ&?&?) _ ?; subst; simpl in *.
+      econstructor; eauto.
+  Qed.
+
+  Lemma tnnrc_guard_type_domain τcenv Γ g δ :
+    tnnrc_guard_type τcenv Γ g δ -> domain δ = nnrc_guard_binds g.
+  Proof.
+    destruct g; simpl.
+    - intros [_ ?]; subst; reflexivity.
+    - intros [_ ?]; subst; reflexivity.
+    - intros (?&?&_&?); subst; reflexivity.
+    - intros (?&?&_&?); subst; reflexivity.
+    - intros (?&_&?); subst; reflexivity.
+  Qed.
+
+  Lemma tnnrc_guard_run_typed τcenv Γ g δ cenv env :
+    tnnrc_guard_type τcenv Γ g δ ->
+    bindings_type cenv τcenv ->
+    bindings_type env Γ ->
+    nnrc_guard_run cenv env g = Some None
+    \/ exists δv, nnrc_guard_run cenv env g = Some (Some δv)
+                  /\ domain δv = nnrc_guard_binds g
+                  /\ bindings_type (δv ++ env) (δ ++ Γ).
+  Proof.
+    intros typ tc te.
+    destruct g; simpl in *.
+    - destruct typ as [typ ?]; subst.
+      destruct (typed_nnrc_yields_typed_data _ _ _ _ tc te typ) as [d [ev dt]].
+      rewrite ev.
+      apply data_type_Bool_inv in dt; destruct dt as [b ?]; subst.
+      destruct b; [right|left]; trivial.
+      exists nil; simpl; auto.
+    - destruct typ as [typ ?]; subst.
+      destruct (typed_nnrc_yields_typed_data _ _ _ _ tc te typ) as [d [ev dt]].
+      rewrite ev.
+      apply data_type_Bool_inv in dt; destruct dt as [b ?]; subst.
+      destruct b; [left|right]; trivial.
+      exists nil; simpl; auto.
+    - destruct typ as (τl&τr&typ&?); subst.
+      destruct (typed_nnrc_yields_typed_data _ _ _ _ tc te typ) as [d [ev dt]].
+      rewrite ev.
+      apply data_type_Either_inv in dt.
+      destruct dt as [[dd [? dt]]|[dd [? dt]]]; subst; [right|left]; trivial.
+      exists ((v,dd)::nil); simpl; repeat split; trivial.
+      constructor; simpl; auto.
+    - destruct typ as (τl&τr&typ&?); subst.
+      destruct (typed_nnrc_yields_typed_data _ _ _ _ tc te typ) as [d [ev dt]].
+      rewrite ev.
+      apply data_type_Either_inv in dt.
+      destruct dt as [[dd [? dt]]|[dd [? dt]]]; subst; [left|right]; trivial.
+      exists ((v0,dd)::nil); simpl; repeat split; trivial.
+      constructor; simpl; auto.
+    - destruct typ as (σ&typ&?); subst.
+      destruct (typed_nnrc_yields_typed_data _ _ _ _ tc te typ) as [d [ev dt]].
+      rewrite ev.
+      right.
+      exists ((v,d)::nil); simpl; repeat split; trivial.
+      constructor; simpl; auto.
+  Qed.
+
+  Lemma vars_disjoint_not_in l1 l2 x :
+    vars_disjoint l1 l2 = true -> In x l1 -> ~ In x l2.
+  Proof.
+    unfold vars_disjoint; rewrite forallb_forall; intros H inn.
+    specialize (H x inn).
+    destruct (in_dec string_eqdec x l2); [discriminate|trivial].
+  Qed.
+
+  Lemma not_in_vars_disjoint l1 l2 :
+    (forall x, In x l1 -> ~ In x l2) -> vars_disjoint l1 l2 = true.
+  Proof.
+    unfold vars_disjoint; rewrite forallb_forall; intros H x inn.
+    destruct (in_dec string_eqdec x l2); trivial.
+    elim (H x inn); trivial.
+  Qed.
+
+  (** A guard's variables do not matter to a head that does not use them. *)
+  Lemma tnnrc_type_skip_guard τcenv Γ g δ e τ :
+    domain δ = nnrc_guard_binds g ->
+    vars_disjoint (nnrc_guard_binds g) (nnrc_free_vars e) = true ->
+    (nnrc_type τcenv (δ ++ Γ) e τ <-> nnrc_type τcenv Γ e τ).
+  Proof.
+    intros dom disj.
+    assert (len:(length (nnrc_guard_binds g) <= 1)%nat)
+      by (destruct g; simpl; auto).
+    rewrite <- dom in disj, len.
+    destruct δ as [ |[x σ] [ |? ?]]; simpl in *; [reflexivity| |lia].
+    apply (nnrc_type_remove_free_env nil x σ Γ).
+    apply (vars_disjoint_not_in (x::nil) (nnrc_free_vars e) x disj); simpl; auto.
+  Qed.
+
+  Lemma nnrc_eval_skip_guard cenv env g (δv:bindings) e :
+    domain δv = nnrc_guard_binds g ->
+    vars_disjoint (nnrc_guard_binds g) (nnrc_free_vars e) = true ->
+    @nnrc_eval _ brand_relation_brands cenv (δv ++ env) e
+    = @nnrc_eval _ brand_relation_brands cenv env e.
+  Proof.
+    intros dom disj.
+    assert (len:(length (nnrc_guard_binds g) <= 1)%nat)
+      by (destruct g; simpl; auto).
+    rewrite <- dom in disj, len.
+    destruct δv as [ |[x d] [ |? ?]]; simpl in *; [reflexivity| |lia].
+    apply (nnrc_eval_remove_free_env nil x d env).
+    apply (vars_disjoint_not_in (x::nil) (nnrc_free_vars e) x disj); simpl; auto.
+  Qed.
+
+  Lemma nnrc_guard_run_skip_guard cenv env g1 (δv:bindings) g2 :
+    domain δv = nnrc_guard_binds g1 ->
+    vars_disjoint (nnrc_guard_binds g1) (nnrc_free_vars (nnrc_guard_head g2)) = true ->
+    nnrc_guard_run cenv (δv ++ env) g2 = nnrc_guard_run cenv env g2.
+  Proof.
+    intros dom disj.
+    destruct g2; simpl in *;
+      rewrite (nnrc_eval_skip_guard _ _ g1) by trivial; reflexivity.
+  Qed.
+
+  Lemma tnnrc_guard_type_skip_guard τcenv Γ g1 δ1 g2 δ2 :
+    domain δ1 = nnrc_guard_binds g1 ->
+    vars_disjoint (nnrc_guard_binds g1) (nnrc_free_vars (nnrc_guard_head g2)) = true ->
+    (tnnrc_guard_type τcenv (δ1 ++ Γ) g2 δ2 <-> tnnrc_guard_type τcenv Γ g2 δ2).
+  Proof.
+    intros dom disj.
+    assert (skip:forall t,
+               nnrc_type τcenv (δ1 ++ Γ) (nnrc_guard_head g2) t
+               <-> nnrc_type τcenv Γ (nnrc_guard_head g2) t)
+      by (intros; apply (tnnrc_type_skip_guard _ _ g1); trivial).
+    destruct g2; simpl in *.
+    - rewrite skip; reflexivity.
+    - rewrite skip; reflexivity.
+    - split; intros (τl&τr&typ&?); exists τl, τr; split; trivial; apply skip; trivial.
+    - split; intros (τl&τr&typ&?); exists τl, τr; split; trivial; apply skip; trivial.
+    - split; intros (σ&typ&?); exists σ; split; trivial; apply skip; trivial.
+  Qed.
+
+  (* The variables of two guards can be exchanged above an expression that
+     does not use a variable bound by both. *)
+  Lemma nnrc_guard_swap_ok_lookup {A} g1 g2 e (l1 l2 l:list (string*A)) :
+    nnrc_guard_swap_ok g1 g2 e = true ->
+    domain l1 = nnrc_guard_binds g1 ->
+    domain l2 = nnrc_guard_binds g2 ->
+    l2 ++ l1 ++ l = l1 ++ l2 ++ l
+    \/ (exists x a b, l1 = (x,a)::nil /\ l2 = (x,b)::nil /\ ~ In x (nnrc_free_vars e))
+    \/ (exists x y a b, l1 = (x,a)::nil /\ l2 = (y,b)::nil /\ x <> y).
+  Proof.
+    intros ok dom1 dom2.
+    apply Bool.andb_true_iff in ok; destruct ok as [_ ok].
+    rewrite forallb_forall in ok.
+    assert (len:forall g, (length (nnrc_guard_binds g) <= 1)%nat)
+      by (destruct g; simpl; auto).
+    generalize (len g1), (len g2); rewrite <- dom1, <- dom2; intros len1 len2.
+    destruct l1 as [ |[x a] [ |? ?]]; simpl in len1; [left; reflexivity| |lia].
+    destruct l2 as [ |[y b] [ |? ?]]; simpl in len2; [left; reflexivity| |lia].
+    right.
+    destruct (string_dec x y); [subst; left|right].
+    - exists y, a, b; repeat split.
+      specialize (ok y); rewrite <- dom1, <- dom2 in ok; simpl in ok.
+      specialize (ok (or_introl eq_refl)).
+      destruct (string_eqdec y y); [ |congruence].
+      destruct (in_dec string_eqdec y (nnrc_free_vars e)); [discriminate|trivial].
+    - exists x, y, a, b; auto.
+  Qed.
+
+  (** Two guards can be exchanged when neither captures a variable. *)
+  Lemma tnnrc_guard_swap g1 g2 e :
+    nnrc_guard_swap_ok g1 g2 e = true ->
+    vars_disjoint (nnrc_guard_binds g1) (nnrc_free_vars (nnrc_guard_head g2)) = true ->
+    tnnrc_rewrites_to (nnrc_guard_plug g1 (nnrc_guard_plug g2 e))
+                      (nnrc_guard_plug g2 (nnrc_guard_plug g1 e)).
+  Proof.
+    intros ok disj1 τcenv Γ τ typ.
+    assert (disj2:vars_disjoint (nnrc_guard_binds g2)
+                                (nnrc_free_vars (nnrc_guard_head g1)) = true)
+      by (apply Bool.andb_true_iff in ok; tauto).
+    apply tnnrc_guard_plug_type_inv in typ.
+    destruct typ as [δ1 [gt1 [gr1 typ]]].
+    apply tnnrc_guard_plug_type_inv in typ.
+    destruct typ as [δ2 [gt2 [gr2 typ]]].
+    assert (dom1:=tnnrc_guard_type_domain _ _ _ _ gt1).
+    assert (dom2:=tnnrc_guard_type_domain _ _ _ _ gt2).
+    apply (tnnrc_guard_type_skip_guard _ _ g1) in gt2; trivial.
+    split.
+    - apply (tnnrc_guard_plug_type _ _ _ δ2); trivial.
+      apply (tnnrc_guard_plug_type _ _ _ δ1); trivial.
+      + apply (tnnrc_guard_type_skip_guard _ _ g2); trivial.
+      + destruct (nnrc_guard_swap_ok_lookup g1 g2 e δ1 δ2 Γ ok dom1 dom2)
+          as [eqq|[(x&a&b&?&?&nin)|(x&y&a&b&?&?&neq)]].
+        * rewrite <- eqq; trivial.
+        * subst; simpl in *.
+          apply (nnrc_type_remove_free_env nil x a ((x,b)::Γ)); trivial; simpl.
+          apply (nnrc_type_remove_free_env nil x b Γ); trivial; simpl.
+          apply (nnrc_type_remove_free_env nil x b ((x,a)::Γ)) in typ; trivial;
+            simpl in typ.
+          apply (nnrc_type_remove_free_env nil x a Γ) in typ; trivial.
+        * subst; simpl in *.
+          apply (nnrc_type_swap_neq nil x a y b Γ); trivial.
+    - intros cenv env tc te.
+      repeat rewrite nnrc_guard_plug_eval.
+      destruct (tnnrc_guard_run_typed _ _ _ _ _ _ gt1 tc te)
+        as [run1|(v1&run1&vdom1&_)];
+        destruct (tnnrc_guard_run_typed _ _ _ _ _ _ gt2 tc te)
+          as [run2|(v2&run2&vdom2&_)];
+        rewrite run1, run2; trivial.
+      + rewrite nnrc_guard_plug_eval.
+        rewrite (nnrc_guard_run_skip_guard _ _ g2) by trivial.
+        rewrite run1; trivial.
+      + rewrite nnrc_guard_plug_eval.
+        rewrite (nnrc_guard_run_skip_guard _ _ g1) by trivial.
+        rewrite run2; trivial.
+      + repeat rewrite nnrc_guard_plug_eval.
+        rewrite (nnrc_guard_run_skip_guard _ _ g1) by trivial.
+        rewrite (nnrc_guard_run_skip_guard _ _ g2) by trivial.
+        rewrite run1, run2.
+        destruct (nnrc_guard_swap_ok_lookup g1 g2 e v1 v2 env ok vdom1 vdom2)
+          as [eqq|[(x&a&b&?&?&nin)|(x&y&a&b&?&?&neq)]].
+        * rewrite eqq; trivial.
+        * subst; simpl in *.
+          transitivity (@nnrc_eval _ brand_relation_brands cenv env e).
+          -- rewrite (nnrc_eval_remove_free_env nil x b ((x,a)::env)) by trivial.
+             apply (nnrc_eval_remove_free_env nil x a env); trivial.
+          -- symmetry.
+             rewrite (nnrc_eval_remove_free_env nil x a ((x,b)::env)) by trivial.
+             apply (nnrc_eval_remove_free_env nil x b env); trivial.
+        * subst; simpl in *.
+          apply (nnrc_eval_swap_neq nil y b x a env).
+          apply not_eq_sym; trivial.
+  Qed.
+
+  (** A rewrite below a guard is a rewrite of the whole expression. *)
+  Lemma tnnrc_guard_plug_rewrites g e1 e2 :
+    tnnrc_rewrites_to e1 e2 ->
+    tnnrc_rewrites_to (nnrc_guard_plug g e1) (nnrc_guard_plug g e2).
+  Proof.
+    intros rr.
+    destruct g; simpl.
+    - apply tproper_NNRCIf; trivial; reflexivity.
+    - apply tproper_NNRCIf; trivial; reflexivity.
+    - apply tproper_NNRCEither; trivial; reflexivity.
+    - apply tproper_NNRCEither; trivial; reflexivity.
+    - apply tproper_NNRCLet; trivial; reflexivity.
+  Qed.
+
+  Lemma nnrc_is_nil_eq e : nnrc_is_nil e = true -> e = NNRCConst (dcoll nil).
+  Proof.
+    destruct e; try discriminate.
+    destruct d; try discriminate.
+    destruct l; try discriminate.
+    reflexivity.
+  Qed.
+
+  Lemma nnrc_first_guard_step_correct bound g e below g' e' :
+    (forall g'' e'',
+        below = Some (g'',e'') ->
+        tnnrc_rewrites_to e (nnrc_guard_plug g'' e'')
+        /\ vars_disjoint (nnrc_free_vars (nnrc_guard_head g''))
+                         (nnrc_guard_binds g ++ bound) = true) ->
+    nnrc_first_guard_step bound g e below = Some (g',e') ->
+    tnnrc_rewrites_to (nnrc_guard_plug g e) (nnrc_guard_plug g' e')
+    /\ vars_disjoint (nnrc_free_vars (nnrc_guard_head g')) bound = true.
+  Proof.
+    unfold nnrc_first_guard_step; intros IH eqq.
+    case_eq (vars_disjoint (nnrc_free_vars (nnrc_guard_head g)) bound);
+      intros disj; rewrite disj in eqq.
+    - inversion eqq; subst; split; trivial; reflexivity.
+    - destruct below as [[g'' e'']| ]; [ |discriminate].
+      case_eq (nnrc_guard_swap_ok g g'' e''); intros ok; rewrite ok in eqq;
+        [ |discriminate].
+      inversion eqq; subst; clear eqq.
+      destruct (IH _ _ eq_refl) as [rr disj'].
+      assert (d1:vars_disjoint (nnrc_guard_binds g)
+                               (nnrc_free_vars (nnrc_guard_head g')) = true).
+      { apply not_in_vars_disjoint; intros x inn inn'.
+        apply (vars_disjoint_not_in _ _ x disj' inn').
+        apply in_or_app; auto. }
+      split.
+      + transitivity (nnrc_guard_plug g (nnrc_guard_plug g' e'')).
+        * apply tnnrc_guard_plug_rewrites; trivial.
+        * apply tnnrc_guard_swap; trivial.
+      + apply not_in_vars_disjoint; intros x inn inn'.
+        apply (vars_disjoint_not_in _ _ x disj' inn).
+        apply in_or_app; auto.
+  Qed.
+
+  (** The guard found by [nnrc_first_guard] can be moved to the top, and
+      does not use the variables of [bound]. *)
+  Lemma tnnrc_first_guard_correct e : forall bound g e',
+      nnrc_first_guard bound e = Some (g,e') ->
+      tnnrc_rewrites_to e (nnrc_guard_plug g e')
+      /\ vars_disjoint (nnrc_free_vars (nnrc_guard_head g)) bound = true.
+  Proof.
+    induction e as [ | | | | |x e1 IHe1 e2 IHe2| |e1 IHe1 e2 IHe2 e3 IHe3
+                    |e1 IHe1 xl e2 IHe2 xr e3 IHe3| ];
+      simpl; intros bound g e' eqq; try discriminate.
+    - apply (nnrc_first_guard_step_correct bound (GuardLet x e1) e2
+               (nnrc_first_guard (x::bound) e2)) in eqq; trivial.
+      intros ? ? ?; apply IHe2; trivial.
+    - case_eq (nnrc_is_nil e3); intros nil3; rewrite nil3 in eqq.
+      + apply nnrc_is_nil_eq in nil3; subst e3.
+        apply (nnrc_first_guard_step_correct bound (GuardThen e1) e2
+                 (nnrc_first_guard bound e2)) in eqq; trivial.
+        intros ? ? ?; apply IHe2; trivial.
+      + case_eq (nnrc_is_nil e2); intros nil2; rewrite nil2 in eqq;
+          [ |discriminate].
+        apply nnrc_is_nil_eq in nil2; subst e2.
+        apply (nnrc_first_guard_step_correct bound (GuardElse e1) e3
+                 (nnrc_first_guard bound e3)) in eqq; trivial.
+        intros ? ? ?; apply IHe3; trivial.
+    - case_eq (nnrc_is_nil e3); intros nil3; rewrite nil3 in eqq.
+      + apply nnrc_is_nil_eq in nil3; subst e3.
+        apply (nnrc_first_guard_step_correct bound (GuardLeft e1 xl xr) e2
+                 (nnrc_first_guard (xl::bound) e2)) in eqq; trivial.
+        intros ? ? ?; apply IHe2; trivial.
+      + case_eq (nnrc_is_nil e2); intros nil2; rewrite nil2 in eqq;
+          [ |discriminate].
+        apply nnrc_is_nil_eq in nil2; subst e2.
+        apply (nnrc_first_guard_step_correct bound (GuardRight e1 xl xr) e3
+                 (nnrc_first_guard (xr::bound) e3)) in eqq; trivial.
+        intros ? ? ?; apply IHe3; trivial.
+  Qed.
+
+  Lemma flatten_for_empty (f:data -> option data) c :
+    (forall d, f d = Some (dcoll nil)) ->
+    olift (fun d => unary_op_eval brand_relation_brands OpFlatten d)
+          (lift dcoll (lift_map f c))
+    = Some (dcoll nil).
+  Proof.
+    intros H.
+    assert (eqq:exists l, lift_map f c = Some l /\ oflatten l = Some nil).
+    { induction c as [ |d c [l [eq1 eq2]]]; simpl.
+      - exists nil; auto.
+      - rewrite H, eq1; simpl.
+        exists (dcoll nil :: l); split; trivial.
+        apply (oflatten_cons nil l nil eq2). }
+    destruct eqq as [l [eq1 eq2]].
+    rewrite eq1; simpl.
+    rewrite eq2; reflexivity.
+  Qed.
+
+  (** A guard that does not depend on the iteration is moved out of a loop
+      whose results are flattened. *)
+  Lemma tnnrc_flatten_for_guard g x e1 e2 :
+    vars_disjoint (nnrc_free_vars (nnrc_guard_head g)) (x::nil) = true ->
+    vars_disjoint (nnrc_guard_binds g) (x :: nnrc_free_vars e1) = true ->
+    tnnrc_rewrites_to
+      (NNRCUnop OpFlatten (NNRCFor x e1 (nnrc_guard_plug g e2)))
+      (nnrc_guard_plug g (NNRCUnop OpFlatten (NNRCFor x e1 e2))).
+  Proof.
+    intros disjx disj τcenv Γ τ typ.
+    assert (xhead:vars_disjoint (nnrc_guard_binds (GuardLet x e1))
+                                (nnrc_free_vars (nnrc_guard_head g)) = true).
+    { apply not_in_vars_disjoint; simpl; intros y [?|[]] inn; subst.
+      apply (vars_disjoint_not_in _ _ y disjx inn); simpl; auto. }
+    assert (ge1:vars_disjoint (nnrc_guard_binds g) (nnrc_free_vars e1) = true).
+    { apply not_in_vars_disjoint; intros y inn inn'.
+      apply (vars_disjoint_not_in _ _ y disj inn); simpl; auto. }
+    assert (gx:~ In x (nnrc_guard_binds g)).
+    { intros inn.
+      apply (vars_disjoint_not_in _ _ x disj inn); simpl; auto. }
+    unfold nnrc_type in typ; simpl in typ.
+    inversion typ as [ | | | |? ? ? ? ? optyp typfor| | | | ]; subst; clear typ.
+    inversion typfor as [ | | | | | |t1 t2 ? ? ? ? typ1 typ2 | | ]; subst; clear typfor.
+    change (nnrc_type τcenv Γ e1 (Coll t1)) in typ1.
+    change (nnrc_type τcenv ((x,t1)::Γ) (nnrc_guard_plug g e2) t2) in typ2.
+    apply tnnrc_guard_plug_type_inv in typ2.
+    destruct typ2 as [δ [gt [_ typ2]]].
+    assert (dom:=tnnrc_guard_type_domain _ _ _ _ gt).
+    apply (tnnrc_guard_type_skip_guard τcenv Γ (GuardLet x e1) ((x,t1)::nil))
+      in gt; trivial.
+    assert (len:(length δ <= 1)%nat).
+    { rewrite <- domain_length, dom; destruct g; simpl; auto. }
+    split.
+    - apply (tnnrc_guard_plug_type _ _ _ δ); trivial.
+      + inversion optyp; subst; destruct g; simpl; trivial;
+          constructor; constructor.
+      + unfold nnrc_type; simpl.
+        econstructor; [exact optyp| ].
+        econstructor.
+        * apply (tnnrc_type_skip_guard τcenv Γ g δ e1); trivial.
+          exact typ1.
+        * destruct δ as [ |[y σ] [ |? ?]]; simpl in len;
+            [exact typ2| |lia].
+          apply (nnrc_type_swap_neq nil y σ x t1 Γ); trivial.
+          intros ?; subst; apply gx; rewrite <- dom; simpl; auto.
+    - intros cenv env tc te.
+      rewrite nnrc_guard_plug_eval.
+      destruct (typed_nnrc_yields_typed_data _ _ _ _ tc te typ1)
+        as [d1 [ev1 dt1]].
+      assert (isc:exists c, d1 = dcoll c).
+      { inversion dt1; subst; eauto. }
+      destruct isc as [c ?]; subst.
+      assert (run:forall d, nnrc_guard_run cenv ((x,d)::env) g
+                            = nnrc_guard_run cenv env g).
+      { intros d.
+        apply (nnrc_guard_run_skip_guard cenv env (GuardLet x e1) ((x,d)::nil));
+          trivial. }
+      assert (lhs:@nnrc_eval _ brand_relation_brands cenv env
+                    (NNRCUnop OpFlatten (NNRCFor x e1 (nnrc_guard_plug g e2)))
+                  = olift (fun d => unary_op_eval brand_relation_brands OpFlatten d)
+                          (lift dcoll (lift_map (fun d =>
+                             @nnrc_eval _ brand_relation_brands cenv ((x,d)::env)
+                                        (nnrc_guard_plug g e2)) c))).
+      { unfold nnrc_eval in *; simpl; rewrite ev1; reflexivity. }
+      rewrite lhs; clear lhs.
+      destruct (tnnrc_guard_run_typed _ _ _ _ _ _ gt tc te)
+        as [run1|(v1&run1&vdom&_)]; rewrite run1.
+      + apply flatten_for_empty; intros d.
+        rewrite nnrc_guard_plug_eval, run, run1; reflexivity.
+      + assert (ev1':@nnrc_eval _ brand_relation_brands cenv (v1 ++ env) e1
+                     = Some (dcoll c)).
+        { rewrite (nnrc_eval_skip_guard cenv env g v1 e1); trivial. }
+        unfold nnrc_eval at 2; simpl.
+        unfold nnrc_eval in ev1'; rewrite ev1'.
+        f_equal; f_equal.
+        apply lift_map_ext; intros d _.
+        rewrite nnrc_guard_plug_eval, run, run1.
+        assert (vlen:(length v1 <= 1)%nat).
+        { rewrite <- domain_length, vdom; destruct g; simpl; auto. }
+        destruct v1 as [ |[y b] [ |? ?]]; simpl in vlen; [reflexivity| |lia].
+        apply (nnrc_eval_swap_neq nil y b x d env).
+        intros ?; subst; apply gx; rewrite <- vdom; simpl; auto.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

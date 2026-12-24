@@ -1160,6 +1160,33 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tfor_hoist_guard_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_hoist_guard_fun e).
+  Proof.
+    destruct e; simpl; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    case_eq (nnrc_first_guard (v::nil) e2); [ intros [g e2'] found | ];
+      try reflexivity.
+    case_eq (vars_disjoint (nnrc_guard_binds g) (v :: nnrc_free_vars e1));
+      intros disj; try reflexivity.
+    destruct (tnnrc_first_guard_correct _ _ _ _ found) as [rr disjx].
+    transitivity (NNRCUnop OpFlatten (NNRCFor v e1 (nnrc_guard_plug g e2'))).
+    - apply tproper_NNRCUnop; trivial.
+      apply tproper_NNRCFor; trivial; reflexivity.
+    - apply tnnrc_flatten_for_guard; trivial.
+  Qed.
+
+  Definition tfor_hoist_guard_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for hoist guard" (* name *)
+         "Make a test that does not depend on the iteration once, before the loop" (* description *)
+         "tfor_hoist_guard_fun" (* lemma name *)
+         tfor_hoist_guard_fun (* lemma *).
+
+  Definition tfor_hoist_guard_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_hoist_guard_step tfor_hoist_guard_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1193,6 +1220,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tfor_hoist_guard_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1227,6 +1255,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tfor_hoist_guard_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
