@@ -15,7 +15,11 @@
 (* A phase of NRAEnv rewrites proved for the untyped equivalence [nraenv_eq],
    to be run before a type checker: the typed optimizer (NRAEnvOptimizer.v)
    says nothing about a plan that has no type. A GroupBy whose keys are not
-   sorted has no type, so the phase sorts them. *)
+   sorted has no type, so the phase sorts them.
+
+   The existing [run_phases] keeps a rewritten plan only when a cost strictly
+   decreases, and sorting keys does not change the size of a plan. This phase
+   therefore applies its steps a fixed number of times, with no cost test. *)
 
 Require Import String.
 Require Import List.
@@ -28,7 +32,6 @@ Require Import cNRAEnv.
 Require Import cNRAEnvEq.
 Require Import NRAEnv.
 Require Import NRAEnvEq.
-Require Import NRAEnvSize.
 Require Import NRAEnvOptimizer.
 
 Import ListNotations.
@@ -170,52 +173,44 @@ Section NRAEnvUntypedOptimizer.
     apply eq_refl.
   Qed.
 
-  (* [run_phases] keeps a rewritten plan only if its cost is smaller, and
-     sorting keys does not change [nraenv_size]: the cost of this phase also
-     counts the GroupBy operators whose keys are not sorted. *)
-  Fixpoint nraenv_unsorted_groupbys (p:nraenv) : nat :=
-    match p with
-    | NRAEnvID
-    | NRAEnvConst _
-    | NRAEnvEnv
-    | NRAEnvGetConstant _ => 0
-    | NRAEnvUnop _ p1
-    | NRAEnvMapEnv p1
-    | NRAEnvProject _ p1
-    | NRAEnvUnnest _ _ p1 => nraenv_unsorted_groupbys p1
-    | NRAEnvBinop _ p1 p2
-    | NRAEnvMap p1 p2
-    | NRAEnvMapProduct p1 p2
-    | NRAEnvProduct p1 p2
-    | NRAEnvSelect p1 p2
-    | NRAEnvDefault p1 p2
-    | NRAEnvEither p1 p2
-    | NRAEnvEitherConcat p1 p2
-    | NRAEnvApp p1 p2
-    | NRAEnvAppEnv p1 p2
-    | NRAEnvFlatMap p1 p2
-    | NRAEnvNaturalJoin p1 p2 =>
-      nraenv_unsorted_groupbys p1 + nraenv_unsorted_groupbys p2
-    | NRAEnvJoin p1 p2 p3 =>
-      nraenv_unsorted_groupbys p1 + nraenv_unsorted_groupbys p2
-      + nraenv_unsorted_groupbys p3
-    | NRAEnvGroupBy _ sl p1 =>
-      (if is_list_sorted ODT_lt_dec sl then 0 else 1)
-      + nraenv_unsorted_groupbys p1
-    end.
-
-  Definition nraenv_untyped_cost (p:nraenv) : nat :=
-    nraenv_size p + nraenv_unsorted_groupbys p.
-
+  (* The number of a phase is the number of times its steps are applied to the
+     whole plan. The default is one pass: [nraenv_map_deep] applies the step to
+     every operator, and sorting keys creates no new GroupBy. *)
   Definition default_nraenv_untyped_optim_phases : optim_phases_config :=
     ("[nraenv] untyped"%string,
-     [optim_step_name groupby_sort_keys_step], 5) :: nil.
+     [optim_step_name groupby_sort_keys_step], 1) :: nil.
+
+  Definition run_nraenv_untyped_phase
+             {logger:optimizer_logger string nraenv}
+             (phaseName:string) (optims:list string) (iterations:nat)
+    : nraenv -> nraenv :=
+    iter
+      (nraenv_map_deep
+         (run_optimizer_steps
+            phaseName (project_optims nraenv_untyped_optim_list optims)))
+      iterations.
+
+  Lemma run_nraenv_untyped_phase_correctness
+        {logger:optimizer_logger string nraenv}
+        (phaseName:string) (optims:list string) (iterations:nat) (p:nraenv) :
+    nraenv_eq p (run_nraenv_untyped_phase phaseName optims iterations p).
+  Proof.
+    unfold run_nraenv_untyped_phase.
+    apply iter_trans; [ typeclasses eauto | intros ].
+    apply nraenv_map_deep_untyped_correctness; intros.
+    apply run_optimizer_steps_correct.
+    apply project_optims_list_correct.
+    apply nraenv_untyped_optim_list_correct.
+  Qed.
 
   Definition nraenv_untyped_optim_top
              {logger:optimizer_logger string nraenv}
              (opc:optim_phases_config)
-    : nraenv -> nraenv :=
-    run_phases nraenv_map_deep nraenv_untyped_cost nraenv_untyped_optim_list opc.
+             (p:nraenv) : nraenv :=
+    fold_left
+      (fun q '(phaseName, optims, iterations) =>
+         run_nraenv_untyped_phase phaseName optims iterations q)
+      opc p.
 
   Theorem nraenv_untyped_optim_top_correctness
           {logger:optimizer_logger string nraenv}
@@ -223,9 +218,11 @@ Section NRAEnvUntypedOptimizer.
     nraenv_eq p (nraenv_untyped_optim_top opc p).
   Proof.
     unfold nraenv_untyped_optim_top.
-    apply run_phases_correctness.
-    - exact nraenv_map_deep_untyped_correctness.
-    - apply nraenv_untyped_optim_list_correct.
+    revert p.
+    induction opc as [ | [[phaseName optims] iterations] opc IH]; simpl; intros p.
+    - reflexivity.
+    - etransitivity; [ | apply IH].
+      apply run_nraenv_untyped_phase_correctness.
   Qed.
 
   Definition nraenv_untyped_optim_top_default
