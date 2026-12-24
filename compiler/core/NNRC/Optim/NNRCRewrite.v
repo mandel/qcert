@@ -508,6 +508,161 @@ Section NNRCRewrite.
     repeat match_destr.
   Qed.
 
+  (** Replacing an expression by another one.
+
+      [nnrc_replace p p' avoid e] is [e] in which the occurrences of [p] are
+      replaced by [p'], except under a binder of a variable of [avoid]: when
+      [avoid] holds the free variables of [p] and [p'], both keep their
+      meaning at every place where the replacement is made. The argument of a
+      group-by is left alone. *)
+  Fixpoint nnrc_replace (p p':nnrc) (avoid:list var) (e:nnrc) : nnrc :=
+    if nnrc_eqdec e p
+    then p'
+    else
+      match e with
+      | NNRCGetConstant _ => e
+      | NNRCVar _ => e
+      | NNRCConst _ => e
+      | NNRCBinop b e1 e2 =>
+        NNRCBinop b (nnrc_replace p p' avoid e1) (nnrc_replace p p' avoid e2)
+      | NNRCUnop u e1 =>
+        NNRCUnop u (nnrc_replace p p' avoid e1)
+      | NNRCLet x e1 e2 =>
+        NNRCLet x (nnrc_replace p p' avoid e1)
+                (if in_dec string_dec x avoid then e2 else nnrc_replace p p' avoid e2)
+      | NNRCFor x e1 e2 =>
+        NNRCFor x (nnrc_replace p p' avoid e1)
+                (if in_dec string_dec x avoid then e2 else nnrc_replace p p' avoid e2)
+      | NNRCIf e1 e2 e3 =>
+        NNRCIf (nnrc_replace p p' avoid e1)
+               (nnrc_replace p p' avoid e2)
+               (nnrc_replace p p' avoid e3)
+      | NNRCEither ed xl el xr er =>
+        NNRCEither (nnrc_replace p p' avoid ed)
+                   xl (if in_dec string_dec xl avoid then el else nnrc_replace p p' avoid el)
+                   xr (if in_dec string_dec xr avoid then er else nnrc_replace p p' avoid er)
+      | NNRCGroupBy _ _ _ => e
+      end.
+
+  (** The variable at the root of a field path [x.a₁...aₙ], with [n ≥ 1]. *)
+  Fixpoint nnrc_dot_path_root (e:nnrc) : option var :=
+    match e with
+    | NNRCUnop (OpDot _) (NNRCVar v) => Some v
+    | NNRCUnop (OpDot _) e1 => nnrc_dot_path_root e1
+    | _ => None
+    end.
+
+  (** The only free variable of a field path is its root. *)
+  Lemma nnrc_dot_path_root_free_vars p v :
+    nnrc_dot_path_root p = Some v -> nnrc_free_vars p = v :: nil.
+  Proof.
+    revert v; induction p; simpl; intros w H; try discriminate.
+    destruct u; try discriminate.
+    destruct p; simpl in *; try discriminate; try (apply IHp; exact H).
+    inversion H; subst; reflexivity.
+  Qed.
+
+  (** A field path is already in the core syntax. *)
+  Lemma nnrc_dot_path_root_to_base p v :
+    nnrc_dot_path_root p = Some v -> nnrc_to_nnrc_base p = p.
+  Proof.
+    revert v; induction p; simpl; intros w H; try discriminate.
+    destruct u; try discriminate.
+    destruct p; simpl in *; try discriminate; try (rewrite (IHp _ H); reflexivity).
+    reflexivity.
+  Qed.
+
+  (** Replacing [p] by [p'] does not change the value, where both have the
+      same one. *)
+  Lemma nnrc_replace_eval p p' avoid e :
+    incl (nnrc_free_vars p) avoid -> incl (nnrc_free_vars p') avoid ->
+    forall h cenv env,
+      @nnrc_eval _ h cenv env p = @nnrc_eval _ h cenv env p' ->
+      @nnrc_eval _ h cenv env (nnrc_replace p p' avoid e) = @nnrc_eval _ h cenv env e.
+  Proof.
+    intros Hp Hp' h cenv env; revert env.
+    assert (Hext: forall x d env, ~ In x avoid ->
+                    @nnrc_eval _ h cenv env p = @nnrc_eval _ h cenv env p' ->
+                    @nnrc_eval _ h cenv ((x,d)::env) p = @nnrc_eval _ h cenv ((x,d)::env) p').
+    { intros x d env nin Heq.
+      pose proof (@nnrc_eval_remove_free_env _ h cenv nil x d env p) as R1.
+      pose proof (@nnrc_eval_remove_free_env _ h cenv nil x d env p') as R2.
+      simpl in R1, R2.
+      rewrite R1, R2;
+        [exact Heq | intro; apply nin; apply Hp'; trivial | intro; apply nin; apply Hp; trivial]. }
+    induction e; intros env Heq; unfold nnrc_replace; fold nnrc_replace;
+      match goal with
+      | |- context [nnrc_eqdec ?a p] => destruct (nnrc_eqdec a p) as [eqq|neqq]
+      end; try reflexivity; try (rewrite eqq; symmetry; exact Heq).
+    all: unfold nnrc_eval in *; simpl.
+    - rewrite (IHe1 env Heq), (IHe2 env Heq); reflexivity.
+    - rewrite (IHe env Heq); reflexivity.
+    - rewrite (IHe1 env Heq).
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d| ]; trivial.
+      destruct (in_dec string_dec v avoid); trivial.
+      apply IHe2; apply Hext; trivial.
+    - rewrite (IHe1 env Heq).
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d| ]; trivial.
+      destruct d; trivial.
+      f_equal; apply lift_map_ext; intros dd _.
+      destruct (in_dec string_dec v avoid); trivial.
+      apply IHe2; apply Hext; trivial.
+    - rewrite (IHe1 env Heq), (IHe2 env Heq), (IHe3 env Heq); reflexivity.
+    - rewrite (IHe1 env Heq).
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d| ]; trivial.
+      destruct d; trivial.
+      + destruct (in_dec string_dec v avoid); trivial.
+        apply IHe2; apply Hext; trivial.
+      + destruct (in_dec string_dec v0 avoid); trivial.
+        apply IHe3; apply Hext; trivial.
+  Qed.
+
+  (** In the left branch of an either on a field path, the path is the left
+      value bound by the branch (and likewise on the right). *)
+  Lemma either_scrutinee_left p v xl el xr er :
+    nnrc_dot_path_root p = Some v -> v <> xl ->
+    nnrc_eq (NNRCEither p xl el xr er)
+            (NNRCEither p xl (nnrc_replace p (NNRCUnop OpLeft (NNRCVar xl)) (v::xl::nil) el) xr er).
+  Proof.
+    intros Hroot Hneq h cenv env _ _.
+    pose proof (nnrc_dot_path_root_free_vars p v Hroot) as Hfv.
+    pose proof (nnrc_dot_path_root_to_base p v Hroot) as Hbase.
+    unfold nnrc_eval; simpl; rewrite Hbase.
+    destruct (nnrc_core_eval h cenv env p) as [d| ] eqn:Hp; trivial.
+    destruct d as [| | | | | | | d| d| | ]; trivial.
+    symmetry; apply (@nnrc_replace_eval p (NNRCUnop OpLeft (NNRCVar xl)) (v::xl::nil) el).
+    - rewrite Hfv; intros z [zz|[]]; subst; simpl; auto.
+    - intros z [zz|[]]; subst; simpl; auto.
+    - pose proof (@nnrc_eval_remove_free_env _ h cenv nil xl d env p) as R.
+      unfold nnrc_eval in *; simpl in R; rewrite R by (rewrite Hfv; simpl; intuition).
+      rewrite Hbase, Hp; simpl.
+      match goal with
+      | |- context [if ?c then _ else _] => destruct c as [?|nn]; [reflexivity|elim nn; reflexivity]
+      end.
+  Qed.
+
+  Lemma either_scrutinee_right p v xl el xr er :
+    nnrc_dot_path_root p = Some v -> v <> xr ->
+    nnrc_eq (NNRCEither p xl el xr er)
+            (NNRCEither p xl el xr (nnrc_replace p (NNRCUnop OpRight (NNRCVar xr)) (v::xr::nil) er)).
+  Proof.
+    intros Hroot Hneq h cenv env _ _.
+    pose proof (nnrc_dot_path_root_free_vars p v Hroot) as Hfv.
+    pose proof (nnrc_dot_path_root_to_base p v Hroot) as Hbase.
+    unfold nnrc_eval; simpl; rewrite Hbase.
+    destruct (nnrc_core_eval h cenv env p) as [d| ] eqn:Hp; trivial.
+    destruct d as [| | | | | | | d| d| | ]; trivial.
+    symmetry; apply (@nnrc_replace_eval p (NNRCUnop OpRight (NNRCVar xr)) (v::xr::nil) er).
+    - rewrite Hfv; intros z [zz|[]]; subst; simpl; auto.
+    - intros z [zz|[]]; subst; simpl; auto.
+    - pose proof (@nnrc_eval_remove_free_env _ h cenv nil xr d env p) as R.
+      unfold nnrc_eval in *; simpl in R; rewrite R by (rewrite Hfv; simpl; intuition).
+      rewrite Hbase, Hp; simpl.
+      match goal with
+      | |- context [if ?c then _ else _] => destruct c as [?|nn]; [reflexivity|elim nn; reflexivity]
+      end.
+  Qed.
+
   Lemma nnrcunop_over_if op e1 e2 e3:
     nnrc_eq (NNRCUnop op (NNRCIf e1 e2 e3))
                 (NNRCIf e1 (NNRCUnop op e2) (NNRCUnop op e3)).
