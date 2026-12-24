@@ -1232,6 +1232,31 @@ Section NNRCOptimizer.
     apply eq_refl.
   Qed.
 
+  (** ** A cost that counts what loops repeat
+
+      [nnrc_size] does not change when a test moves out of a loop, so
+      [iter_cost] discards the rewrites that only do that. In
+      [nnrc_loop_cost], a node below [n] loop bodies counts [n+1]. *)
+
+  Fixpoint nnrc_loop_cost_at {fruntime:foreign_runtime} (depth:nat) (e:nnrc) : nat :=
+    match e with
+    | NNRCGetConstant _ => depth
+    | NNRCVar _ => depth
+    | NNRCConst _ => depth
+    | NNRCBinop _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCUnop _ e1 => depth + nnrc_loop_cost_at depth e1
+    | NNRCLet _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2
+    | NNRCFor _ e1 e2 => depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at (S depth) e2
+    | NNRCIf e1 e2 e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCEither e1 _ e2 _ e3 =>
+      depth + nnrc_loop_cost_at depth e1 + nnrc_loop_cost_at depth e2 + nnrc_loop_cost_at depth e3
+    | NNRCGroupBy _ _ e1 => depth + nnrc_loop_cost_at depth e1
+    end.
+
+  Definition nnrc_loop_cost {fruntime:foreign_runtime} (e:nnrc) : nat :=
+    nnrc_loop_cost_at 1 e.
+
   (* *************************** *)
   Definition nnrc_optim_top 
              {fruntime:foreign_runtime}
