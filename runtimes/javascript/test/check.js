@@ -75,9 +75,26 @@ function show(v) {
   });
 }
 
-/* Calls the operator of a case; returns the difference with Rocq, if any. */
-function run(runtime, c, slack) {
-  const args = c.args.map((a) => decode(a, slack));
+/* bagLookup must do what the plain filter does: return the same elements in the
+ * same order, or throw the same error. */
+function likeFilter(runtime, args) {
+  const outcome = (name) => {
+    try {
+      return runtime(name)(...args);
+    } catch (err) {
+      return err.message;
+    }
+  };
+  const found = outcome('bagLookup');
+  const filtered = outcome('bagLookupFilter');
+  if (typeof found === 'string' || typeof filtered === 'string') return found === filtered;
+  return found.$length === filtered.$length &&
+    found.$coll.every((x, i) => x === filtered.$coll[i]);
+}
+
+/* Calls the operator of a case on `args`.  `agrees` says whether this is what
+ * Rocq does: when Rocq returns None, the result is free. */
+function run(runtime, c, args, slack) {
   const diff = { case: c, slack };
   try {
     diff.result = runtime(c.op)(...args);
@@ -86,8 +103,10 @@ function run(runtime, c, slack) {
   }
   /* values are immutable in Rocq */
   diff.modified = !args.every((a, i) => same(a, c.args[i]));
-  const agrees = diff.error === undefined && same(diff.result, c.expected);
-  return agrees && !diff.modified ? null : diff;
+  diff.unlikeFilter = c.op === 'bagLookup' && !likeFilter(runtime, args);
+  diff.agrees = !diff.modified && !diff.unlikeFilter &&
+    (c.expected === undefined || (diff.error === undefined && same(diff.result, c.expected)));
+  return diff;
 }
 
 /* Predicates on the encoded arguments of a case. */
@@ -232,27 +251,43 @@ function main(file, showKnown) {
 
   const operators = new Map();
   const notCovered = [];
-  for (const c of cases) {
-    if (c.notCovered !== undefined) {
-      notCovered.push(`${c.op}: ${c.notCovered}`);
-      continue;
+  /* Counts a case under `name`; `runs` gives the differences of its calls. */
+  const count = (name, c, runs) => {
+    if (!operators.has(name)) {
+      operators.set(name, { cases: 0, compared: 0, unknown: [], known: new Map() });
     }
-    if (!operators.has(c.op)) {
-      operators.set(c.op, { cases: 0, compared: 0, unknown: [], known: new Map() });
-    }
-    const op = operators.get(c.op);
+    const op = operators.get(name);
     op.cases += 1;
-    if (c.expected === undefined) continue; /* the runtime is free here */
-    op.compared += 1;
-    const diffs = [run(runtime, c, false), run(runtime, c, true)].filter((d) => d !== null);
-    if (diffs.length === 0) continue;
-    const unknown = diffs.find((d) => d.modified || known(d) === undefined);
+    if (c.expected !== undefined) op.compared += 1;
+    /* The runtime is free when Rocq returns None, but bagLookup is still
+     * compared with the plain filter. */
+    else if (c.op !== 'bagLookup') return;
+    const diffs = runs().filter((d) => !d.agrees);
+    if (diffs.length === 0) return;
+    const unknown = diffs.find((d) => d.modified || d.unlikeFilter || known(d) === undefined);
     if (unknown !== undefined) {
       op.unknown.push(unknown);
     } else {
       const k = known(diffs[0]);
       if (!op.known.has(k)) op.known.set(k, []);
       op.known.get(k).push(diffs[0]);
+    }
+  };
+  for (const c of cases) {
+    if (c.notCovered !== undefined) {
+      notCovered.push(`${c.op}: ${c.notCovered}`);
+    } else if (c.sequence !== undefined) {
+      /* The collections live on from one step to the next. */
+      const colls = [decode(c.sequence, false)];
+      for (const step of c.steps) {
+        const args = [colls[step.on], ...step.args.slice(1).map((a) => decode(a, false))];
+        const diff = run(runtime, step, args, false);
+        count(`${step.op} (sequences)`, step, () => [diff]);
+        if (step.op === 'union') colls.push(diff.result);
+      }
+    } else {
+      count(c.op, c, () => [false, true].map(
+        (slack) => run(runtime, c, c.args.map((a) => decode(a, slack)), slack)));
     }
   }
 
@@ -264,7 +299,8 @@ function main(file, showKnown) {
       console.log(`      args     ${JSON.stringify(d.case.args)}${d.slack ? ' (with slack)' : ''}`);
       console.log(`      expected ${JSON.stringify(d.case.expected)}`);
       console.log(`      ${d.error === undefined ? `result   ${show(d.result)}` : `threw    ${d.error}`}` +
-                  `${d.modified ? ' and modified an argument' : ''}`);
+                  `${d.modified ? ' and modified an argument' : ''}` +
+                  `${d.unlikeFilter ? ' and differs from the plain filter' : ''}`);
     }
   };
   console.log('operator: cases, compared, differences (known)');

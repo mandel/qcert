@@ -18,7 +18,8 @@
 
    Output: one JSON object per line.  The first one gives the brand hierarchy,
    the others are cases {"op": name, "args": [v, ...], "expected": v}, without
-   "expected" when Rocq returns None.   Values are encoded as JSON, except:
+   "expected" when Rocq returns None.  The last lines are sequences of calls
+   (see [sequence]).  Values are encoded as JSON, except:
    - big integers:  {"$nat": "12"}
    - floats:        {"$float": "1.5"}, also "-0", "NaN", "Infinity", "-Infinity"
    - collections:   arrays
@@ -361,6 +362,40 @@ let case op =
   in
   obj (call_fields op args expected)
 
+(* Calls of bagLookup on collections that share an array: the union of the longest
+   one appends to its array in place, so that the older ones are then prefixes of
+   the same array.  "on" is the number of the collection a call takes first; a
+   union makes a new one.  All the expected results come from Rocq. *)
+let sequence () =
+  let values = pool lookup_key in
+  let start = up_to 5 (rows values) in
+  let colls = ref [ start ] in
+  let steps = ref [] in
+  let call on op args =
+    let args = Coq_ejarray (List.nth !colls on) :: args in
+    let expected = eval op args in
+    steps := obj (("on", string_of_int on) :: call_fields op args expected) :: !steps;
+    expected
+  in
+  let lookups () =
+    for _ = 0 to int 3 do
+      let on = int (List.length !colls) in
+      ignore (call on EJsonRuntimeBagLookup [ field (); values () ])
+    done
+  in
+  let union on =
+    match call on EJsonRuntimeUnion [ Coq_ejarray (up_to 3 (rows values)) ] with
+    | Some (Coq_ejarray l) -> colls := !colls @ [ l ]
+    | _ -> failwith "union is defined on collections"
+  in
+  lookups ();
+  union 0;
+  lookups ();
+  union (int 2); (* in place on collection 1, a copy on collection 0 *)
+  lookups ();
+  obj [ ("sequence", json (Coq_ejarray start));
+        ("steps", "[" ^ String.concat "," (List.rev !steps) ^ "]") ]
+
 let () =
   let brand (sub, sup) = obj [ ("sub", quote sub); ("sup", quote sup) ] in
   print_endline (obj [ ("inheritance", list brand hierarchy) ]);
@@ -370,4 +405,5 @@ let () =
        | Some why -> print_endline (obj [ ("op", quote (name op)); ("notCovered", quote why) ])
        | None ->
          for _ = 1 to cases_per_operator do print_endline (case op) done)
-    operators
+    operators;
+  for _ = 1 to cases_per_operator do print_endline (sequence ()) done
