@@ -324,12 +324,15 @@ function main(file, showKnown) {
 
   const total = { cases: 0, compared: 0, unknown: 0, known: 0 };
   const seen = new Set();
+  /* dune keeps only the beginning of a long output, the summary included */
+  const cut = (s) => s === undefined || s.length <= 1000 ? s :
+    `${s.slice(0, 1000)}... (${s.length} characters)`;
   const examples = (diffs) => {
     const size = (d) => JSON.stringify(d.case).length;
     for (const d of diffs.sort((a, b) => size(a) - size(b)).slice(0, 3)) {
-      console.log(`      args     ${JSON.stringify(d.case.args)}${d.slack ? ' (with slack)' : ''}`);
-      console.log(`      expected ${JSON.stringify(d.case.expected)}`);
-      console.log(`      ${d.error === undefined ? `result   ${show(d.result)}` : `threw    ${d.error}`}` +
+      console.log(`      args     ${cut(JSON.stringify(d.case.args))}${d.slack ? ' (with slack)' : ''}`);
+      console.log(`      expected ${cut(JSON.stringify(d.case.expected))}`);
+      console.log(`      ${d.error === undefined ? `result   ${cut(show(d.result))}` : `threw    ${d.error}`}` +
                   `${d.modified ? ' and modified an argument' : ''}` +
                   `${d.unlikeReference ? ` and differs from ${REFERENCES[d.case.op]}` : ''}`);
     }
