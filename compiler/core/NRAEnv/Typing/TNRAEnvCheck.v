@@ -504,6 +504,58 @@ Section TNRAEnvCheck.
     apply (nraenv_check_sound _ _ _ _ _ _ H).
   Qed.
 
+  (** ** Entry point with the constants' types raw too
+
+      Extraction erases the well-formedness proofs inside [rtype], so a
+      caller outside Rocq could pass ill-formed constant types to
+      [nraenv_check_top]; this variant checks them as well. *)
+
+  Fixpoint lift_wf_bindings (l:list (string*rtype₀)) : option tbindings :=
+    match l with
+    | nil => Some nil
+    | (s, τ) :: l' =>
+      match lift_wf_rtype τ, lift_wf_bindings l' with
+      | Some τ', Some l'' => Some ((s, τ') :: l'')
+      | _, _ => None
+      end
+    end.
+
+  Lemma lift_wf_bindings_proj (l:list (string*rtype₀)) (τc:tbindings) :
+    lift_wf_bindings l = Some τc ->
+    map (fun p => (fst p, proj1_sig (snd p))) τc = l.
+  Proof.
+    revert τc; induction l as [| [s τ] l' IH]; simpl; intros τc H.
+    - inversion H; reflexivity.
+    - destruct (lift_wf_rtype τ) as [τ' | ] eqn:Hτ; [| discriminate].
+      destruct (lift_wf_bindings l') as [l'' | ]; [| discriminate].
+      inversion H; subst; simpl.
+      rewrite (lift_wf_rtype_proj _ _ Hτ), (IH l'' eq_refl); reflexivity.
+  Qed.
+
+  Definition nraenv_check_top_raw (τc₀:list (string*rtype₀)) (a:tann) (e:nraenv)
+             (τenv τin τout:rtype₀) : bool :=
+    match lift_wf_bindings τc₀ with
+    | Some τc => nraenv_check_top τc a e τenv τin τout
+    | None => false
+    end.
+
+  Corollary nraenv_check_top_raw_sound τc₀ a e (τenv τin τout:rtype₀) :
+    nraenv_check_top_raw τc₀ a e τenv τin τout = true ->
+    exists (τc:tbindings),
+      map (fun p => (fst p, proj1_sig (snd p))) τc = τc₀ /\
+      exists (pfenv:wf_rtype₀ τenv = true)
+             (pfin:wf_rtype₀ τin = true)
+             (pfout:wf_rtype₀ τout = true),
+        nraenv_type τc e (exist _ τenv pfenv) (exist _ τin pfin)
+                    (exist _ τout pfout).
+  Proof.
+    unfold nraenv_check_top_raw.
+    destruct (lift_wf_bindings τc₀) as [τc | ] eqn:Hc; [| discriminate].
+    intros H; exists τc; split.
+    - apply lift_wf_bindings_proj; assumption.
+    - exact (nraenv_check_top_sound _ _ _ _ _ _ H).
+  Qed.
+
   (** ** Examples *)
 
   Section examples.
