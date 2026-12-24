@@ -18,7 +18,7 @@
 
    Output: one JSON object per line.  The first one gives the brand hierarchy,
    the others are cases {"op": name, "args": [v, ...], "expected": v}, without
-   "expected" when Rocq returns None.  Values are encoded as JSON, except:
+   "expected" when Rocq returns None.   Values are encoded as JSON, except:
    - big integers:  {"$nat": "12"}
    - floats:        {"$float": "1.5"}, also "-0", "NaN", "Infinity", "-Infinity"
    - collections:   arrays
@@ -187,6 +187,30 @@ let two_bags () =
 
 let two g = let a = g () in [ a; g () ]
 
+(* bagLookup: two fields and a few values, so that hits are frequent. *)
+let scalar () =
+  pick [ Coq_ejbigint 0; Coq_ejbigint 1; Coq_ejnumber 0.; Coq_ejnumber (-0.); Coq_ejnumber 1.;
+         Coq_ejnumber Float.nan; Coq_ejstring ""; Coq_ejstring "1"; Coq_ejbool true;
+         Coq_ejbool false; Coq_ejnull ]
+
+let lookup_key () =
+  let side () = pick [ "$left"; "$right" ] in
+  match int 10 with
+  | 0 | 1 | 2 | 3 -> scalar ()
+  | 4 | 5 | 6 -> fields [ (side (), scalar ()) ]
+  | 7 -> Coq_ejarray (up_to 2 scalar)
+  | 8 -> fields [ ("a", scalar ()) ]
+  | _ -> fields [ (side (), Coq_ejarray (up_to 2 scalar)) ]
+
+(* Records with the fields "a" and "k"; one time in ten some may be missing. *)
+let rows values =
+  let complete = chance 90 in
+  fun () ->
+    let row = [ ("a", values ()); ("k", values ()) ] in
+    fields (List.filter (fun _ -> complete || chance 50) row)
+
+let field () = Coq_ejstring (pick [ "a"; "k" ])
+
 (** Arguments of each operator, mostly in its domain.  A missing case is a
     compilation error (see the dune file). *)
 
@@ -213,6 +237,9 @@ let core_args = function
     [ bag (fun () -> bag g) ]
   | EJsonRuntimeUnion | EJsonRuntimeMinus | EJsonRuntimeMin | EJsonRuntimeMax -> two_bags ()
   | EJsonRuntimeContains -> let g = mixed () in [ g (); bag g ]
+  | EJsonRuntimeBagLookup ->
+    let values = pool lookup_key in
+    [ bag (rows values); field (); (if chance 15 then lookup_key () else values ()) ]
   | EJsonRuntimeSort ->
     let criterion () = fields [ (pick [ "asc"; "desc" ], Coq_ejstring (pick [ "a"; "b" ])) ] in
     let row () =
@@ -304,6 +331,8 @@ let operators =
       EJsonRuntimePeriodPlus; EJsonRuntimePeriodMinus; EJsonRuntimePeriodBetween ]
   @ List.map (fun op -> EJsonRuntimeForeign (Coq_enhanced_ejson_uri op))
     [ EJsonRuntimeUriEncode; EJsonRuntimeUriDecode ]
+  (* last, so that adding it left the cases of the others as they were *)
+  @ [ EJsonRuntimeBagLookup ]
 
 (** Cases *)
 
@@ -313,6 +342,10 @@ let name op =
 
 let eval op args =
   ejson_runtime_eval enhanced_foreign_ejson enhanced_foreign_ejson_runtime hierarchy op args
+
+let call_fields op args expected =
+  [ ("op", quote (name op)); ("args", list json args) ]
+  @ match expected with None -> [] | Some v -> [ ("expected", json v) ]
 
 let case op =
   (* one case in ten has arbitrary arguments, mostly outside the domain *)
@@ -326,8 +359,7 @@ let case op =
     | EJsonRuntimeNatOfFloat, [ Coq_ejnumber f ] when not (Float.is_finite f) -> None
     | _ -> eval op args
   in
-  obj ([ ("op", quote (name op)); ("args", list json args) ]
-       @ match expected with None -> [] | Some v -> [ ("expected", json v) ])
+  obj (call_fields op args expected)
 
 let () =
   let brand (sub, sup) = obj [ ("sub", quote sub); ("sup", quote sup) ] in

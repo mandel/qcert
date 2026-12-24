@@ -137,7 +137,8 @@ const KNOWN = [
     why: 'returns a JavaScript array instead of a collection',
     when: (d) => Array.isArray(d.result) &&
                  same({ $coll: d.result, $length: d.result.length }, d.case.expected) },
-  { ops: ['equal', 'contains', 'distinct', 'recMerge', 'minus', 'min', 'max', 'groupBy'],
+  { ops: ['equal', 'contains', 'distinct', 'recMerge', 'minus', 'min', 'max', 'groupBy',
+          'bagLookup'],
     why: BAGS,
     when: (d) => d.error === undefined && reordered(d) },
   { ops: ['minus', 'min', 'max'],
