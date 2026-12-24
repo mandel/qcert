@@ -435,6 +435,7 @@ function bagLookupFilter(b, s, v) {
  * tested once and that has no index */
 const bagIndexes = new WeakMap();
 const bagElements = Symbol('elements'); /* the index of contains, not a field */
+const containsIndexLength = 8; /* contains only scans a shorter bag: cheaper than an index */
 function bagFields(content) {
   let fields = bagIndexes.get(content);
   if (!fields) {
@@ -562,12 +563,13 @@ function bagLookup(b, s, v) {
   }
   return boxColl(result);
 }
-/* The first test of an array scans it, and only records that it was tested: an
- * array tested once is not indexed.  The index of the following tests maps the
+/* A bag shorter than containsIndexLength is only scanned.  The first test of an
+ * array by a longer bag scans it, and only records that it was tested: an array
+ * tested once is not indexed.  The index of the following tests maps the
  * key of an element to its first position, among the first `indexed` ones. */
 function contains(v, b) {
   const content = unboxColl(b);
-  if (!Array.isArray(content)) {
+  if (!Array.isArray(content) || collLength(b) < containsIndexLength) {
     return containsScan(v, b);
   }
   if (!bagIndexes.has(content)) {
