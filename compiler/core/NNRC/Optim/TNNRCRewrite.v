@@ -1392,6 +1392,27 @@ Section TNNRCRewrite.
         trivial.
   Qed.
     
+  (* A conjunction which is only tested is the same as two nested tests.
+     Typed only: untyped, e₂ may have no value when e₁ is false. *)
+  Lemma tnnrc_if_and_arrow (e1 e2 e3 e4:nnrc) :
+    NNRCIf (NNRCBinop OpAnd e1 e2) e3 e4 ⇒ᶜ NNRCIf e1 (NNRCIf e2 e3 e4) e4.
+  Proof.
+    red; intros ? ? ? typ.
+    unfold nnrc_type, nnrc_eval in *.
+    split.
+    - simpl in *.
+      nnrc_core_inverter.
+      repeat econstructor; eauto.
+    - intros.
+      simpl in typ.
+      nnrc_core_inverter.
+      simpl.
+      nnrc_core_input_well_typed.
+      dtype_inverter.
+      simpl.
+      repeat match goal with b : bool |- _ => destruct b end; reflexivity.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
