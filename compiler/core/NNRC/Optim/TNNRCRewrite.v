@@ -2103,6 +2103,243 @@ Section TNNRCRewrite.
       + assumption.
   Qed.
 
+  (** ** Reading the fields of a let-bound record at their source
+      (typed version of [nnrc_let_rec_dots_law]) *)
+
+  (** Bindings of variables that are not free in [e] do not change its type. *)
+  Lemma tlet_rec_dots_type_remove τcenv (news env:tbindings) e τ :
+    (forall v, In v (domain news) -> ~ In v (nnrc_free_vars e)) ->
+    nnrc_type τcenv (news ++ env) e τ <-> nnrc_type τcenv env e τ.
+  Proof.
+    induction news as [|[v t] news IH]; intros H; [ reflexivity | ].
+    simpl app.
+    etransitivity.
+    - apply (@nnrc_type_remove_free_env _ τcenv nil v t (news ++ env) e τ).
+      apply H; simpl; auto.
+    - apply IH; intros; apply H; simpl; auto.
+  Qed.
+
+  (** A tree of record constructions has a record type, in which each field
+      has the type of its leaf. *)
+  Lemma tlet_rec_dots_tree_type τcenv τenv t fields τ :
+    nnrc_let_rec_dots_fields t = Some fields ->
+    nnrc_type τcenv τenv t τ ->
+    exists ts k rl pf,
+      τ = Rec k rl pf
+      /\ Forall2 (nnrc_type τcenv τenv) (map snd fields) ts
+      /\ forall f, assoc_lookupr ODT_eqdec rl f
+                   = assoc_lookupr ODT_eqdec (combine (map fst fields) ts) f.
+  Proof.
+    revert fields τ; induction t; intros fields τ H Ht; simpl in H; try discriminate.
+    - destruct b; try discriminate.
+      destruct (nnrc_let_rec_dots_fields t1) as [l1| ]; [ | discriminate ].
+      destruct (nnrc_let_rec_dots_fields t2) as [l2| ]; [ | discriminate ].
+      inversion H; subst; clear H.
+      unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+      match goal with
+      | B : binary_op_type OpRecConcat _ _ _ |- _ => inversion B; subst
+      end.
+      match goal with
+      | A : nnrc_core_type _ _ (nnrc_to_nnrc_base t1) _ |- _ =>
+        destruct (IHt1 _ _ eq_refl A) as [ts1 [k1 [r1 [p1 [E1 [F1 L1]]]]]]
+      end.
+      match goal with
+      | A : nnrc_core_type _ _ (nnrc_to_nnrc_base t2) _ |- _ =>
+        destruct (IHt2 _ _ eq_refl A) as [ts2 [k2 [r2 [p2 [E2 [F2 L2]]]]]]
+      end.
+      apply Rec_inv in E1; destruct E1 as [? ?]; subst.
+      apply Rec_inv in E2; destruct E2 as [? ?]; subst.
+      exists (ts1 ++ ts2); do 3 eexists; split; [ reflexivity | ].
+      split.
+      + rewrite map_app; apply Forall2_app; trivial.
+      + intros f.
+        unfold rec_concat_sort.
+        etransitivity; [ apply assoc_lookupr_drec_sort | ].
+        rewrite map_app, let_rec_dots_combine_app
+          by (rewrite length_map, <- (length_map snd); eapply Forall2_length; eauto).
+        etransitivity; [ apply assoc_lookupr_app | ]; symmetry;
+          etransitivity; [ apply assoc_lookupr_app | ]; rewrite L1, L2; reflexivity.
+    - destruct u; try discriminate.
+      inversion H; subst; clear H.
+      unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+      match goal with
+      | B : unary_op_type (OpRec _) _ _ |- _ => inversion B; subst
+      end.
+      eexists (_ :: nil); do 3 eexists; split; [ reflexivity | ].
+      split; [ | reflexivity ].
+      simpl; constructor; [ eassumption | constructor ].
+  Qed.
+
+  (** A field of the list and the field of the same name in the types of the
+      list hold matching expression and type. *)
+  Lemma tlet_rec_dots_lookup_types {A B} (P:A -> B -> Prop) (fields:list (string*A)) ts f v
+        (dec:forall a b:string, {a = b} + {a <> b}) :
+    Forall2 P (map snd fields) ts ->
+    assoc_lookupr string_dec fields f = Some v ->
+    exists t, assoc_lookupr dec (combine (map fst fields) ts) f = Some t /\ P v t.
+  Proof.
+    revert ts; induction fields as [|[a e] fields IH]; simpl; intros ts Hts Hf;
+      [ discriminate | ].
+    inversion Hts as [|? t ? ts' He Hts']; subst; simpl.
+    destruct (assoc_lookupr string_dec fields f) as [v'| ] eqn:Ef.
+    - inversion Hf; subst v'.
+      destruct (IH ts' Hts' eq_refl) as [t' [H1 H2]].
+      exists t'; rewrite H1; auto.
+    - assert (N: assoc_lookupr dec (combine (map fst fields) ts') f = None).
+      { apply assoc_lookupr_none_nin in Ef.
+        apply assoc_lookupr_nin_none.
+        intros inn; apply Ef.
+        unfold domain in *; rewrite in_map_iff in inn.
+        destruct inn as [[k d] [<- inn]].
+        apply in_combine_l in inn; trivial. }
+      rewrite N.
+      destruct (string_dec f a); [ | discriminate ].
+      inversion Hf; subst.
+      exists t; split; trivial.
+      destruct (dec a a); congruence.
+  Qed.
+
+  (** The replacement keeps the type, in an environment where [x] has a record
+      type whose fields are the types of the replacing expressions. *)
+  Lemma tlet_rec_dots_replace_type τcenv x fields stop τenv k rl pf :
+    ~ In x stop ->
+    (forall f v, assoc_lookupr string_dec fields f = Some v ->
+                 (forall w, In w (nnrc_free_vars v) -> In w stop)
+                 /\ exists t, assoc_lookupr ODT_eqdec rl f = Some t
+                              /\ nnrc_type τcenv τenv v t) ->
+    forall e l1 τ,
+      ~ In x (domain l1) ->
+      (forall v, In v (domain l1) -> ~ In v stop) ->
+      nnrc_type τcenv (l1 ++ (x, Rec k rl pf) :: τenv) e τ ->
+      nnrc_type τcenv (l1 ++ (x, Rec k rl pf) :: τenv)
+                (nnrc_let_rec_dots_replace x fields stop e) τ.
+  Proof.
+    intros Hx Hfields.
+    induction e; intros l1 τ Hl1x Hl1 Ht; cbn [nnrc_let_rec_dots_replace]; trivial.
+    - unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor; [ eassumption | | ].
+      + apply (IHe1 l1 _ Hl1x Hl1); trivial.
+      + apply (IHe2 l1 _ Hl1x Hl1); trivial.
+    - assert (Hrec: nnrc_type τcenv (l1 ++ (x, Rec k rl pf) :: τenv)
+                              (NNRCUnop u (nnrc_let_rec_dots_replace x fields stop e)) τ).
+      { unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+        econstructor; [ eassumption | ].
+        apply (IHe l1 _ Hl1x Hl1); trivial. }
+      destruct u; try exact Hrec.
+      destruct e; try exact Hrec.
+      destruct (string_dec v x); trivial.
+      subst v.
+      match goal with
+      | |- context [match ?a with _ => _ end] => destruct a as [w| ] eqn:E
+      end; [ | exact Ht ].
+      destruct (Hfields _ _ E) as [Fw [t [Hr Hw]]].
+      unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+      match goal with
+      | B : unary_op_type (OpDot _) _ _ |- _ => inversion B; subst
+      end.
+      match goal with
+      | A : nnrc_core_type _ _ (NNRCVar x) _ |- _ => inversion A; subst
+      end.
+      match goal with
+      | A : lookup _ _ x = Some _ |- _ =>
+        rewrite (let_rec_dots_lookup_app _ l1 _ x Hl1x) in A; simpl in A;
+          match type of A with
+          | (if ?c then _ else _) = _ => destruct c; [ | congruence ]
+          end;
+          match type of A with
+          | Some ?a = Some ?b => assert (EE: a = b) by congruence
+          end
+      end.
+      apply Rec_inv in EE; destruct EE; subst.
+      assert (τ = t).
+      { match goal with
+        | A : tdot _ _ = Some τ |- _ => unfold tdot, edot in A;
+            assert (Some τ = Some t) by (etransitivity; [ symmetry; exact A | exact Hr ])
+        end.
+        congruence. }
+      subst t.
+      match goal with
+      | |- context [l1 ++ (x, ?r) :: τenv] =>
+        change ((x, r) :: τenv) with (((x, r) :: nil) ++ τenv)
+      end.
+      rewrite app_assoc.
+      apply tlet_rec_dots_type_remove; [ | exact Hw ].
+      intros z; unfold domain; rewrite map_app, in_app_iff; simpl.
+      intros [inz|[<-|[]]] infv.
+      + apply (Hl1 z); auto.
+      + auto.
+    - unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor.
+      + apply (IHe1 l1 _ Hl1x Hl1); eassumption.
+      + destruct (string_dec v x); trivial.
+        destruct (in_dec string_dec v stop); trivial.
+        apply (fun H1 H2 => IHe2 ((v,τ₁)::l1) τ H1 H2); trivial.
+        * simpl; intros [?|?]; [ congruence | tauto ].
+        * simpl; intros w [<-|inw]; auto.
+    - unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor.
+      + apply (IHe1 l1 _ Hl1x Hl1); eassumption.
+      + destruct (string_dec v x); trivial.
+        destruct (in_dec string_dec v stop); trivial.
+        apply (fun H1 H2 => IHe2 ((v,τ₁)::l1) τ₂ H1 H2); trivial.
+        * simpl; intros [?|?]; [ congruence | tauto ].
+        * simpl; intros w [<-|inw]; auto.
+    - unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor.
+      + apply (IHe1 l1 _ Hl1x Hl1); trivial.
+      + apply (IHe2 l1 _ Hl1x Hl1); trivial.
+      + apply (IHe3 l1 _ Hl1x Hl1); trivial.
+    - unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor.
+      + apply (IHe1 l1 _ Hl1x Hl1); eassumption.
+      + destruct (string_dec v x); trivial.
+        destruct (in_dec string_dec v stop); trivial.
+        apply (fun H1 H2 => IHe2 ((v,τl)::l1) τ H1 H2); trivial.
+        * simpl; intros [?|?]; [ congruence | tauto ].
+        * simpl; intros w [<-|inw]; auto.
+      + destruct (string_dec v0 x); trivial.
+        destruct (in_dec string_dec v0 stop); trivial.
+        apply (fun H1 H2 => IHe3 ((v0,τr)::l1) τ H1 H2); trivial.
+        * simpl; intros [?|?]; [ congruence | tauto ].
+        * simpl; intros w [<-|inw]; auto.
+  Qed.
+
+  (** [let x = T in e ≡ let x = T in e[x.fᵢ := vᵢ]], where [T] is a tree of
+      record constructions [[fᵢ:vᵢ]] in which [x] is not free. *)
+  Lemma tnnrc_let_rec_dots_law x t body fields :
+    nnrc_let_rec_dots_fields t = Some fields ->
+    ~ In x (nnrc_free_vars t) ->
+    tnnrc_rewrites_to (NNRCLet x t body)
+                      (NNRCLet x t (nnrc_let_rec_dots_replace x fields (nnrc_free_vars t) body)).
+  Proof.
+    intros Htr Hx.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_let_rec_dots_law; trivial.
+    - intros τcenv τenv τout Ht.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor; [ eassumption | ].
+      match goal with
+      | A : nnrc_core_type _ _ (nnrc_to_nnrc_base t) _ |- _ =>
+        destruct (tlet_rec_dots_tree_type τcenv τenv t fields _ Htr A)
+          as [ts [k [rl [pf [E [Fa Hr]]]]]]
+      end.
+      subst.
+      apply (fun H1 H2 H3 H4 =>
+               tlet_rec_dots_replace_type τcenv x fields (nnrc_free_vars t) τenv k rl pf
+                                          H1 H2 body nil τout H3 H4 H5).
+      + exact Hx.
+      + intros f v Hf; split.
+        * intros w inw.
+          apply (nnrc_let_rec_dots_fields_free_vars t fields Htr w v); trivial.
+          apply assoc_lookupr_in in Hf.
+          apply (in_map snd) in Hf; trivial.
+        * destruct (tlet_rec_dots_lookup_types _ fields ts f v ODT_eqdec Fa Hf) as [τf [H1 H2]].
+          exists τf; split; trivial.
+          etransitivity; [ apply Hr | exact H1 ].
+      + simpl; tauto.
+      + simpl; tauto.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

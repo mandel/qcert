@@ -1461,6 +1461,72 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* reads of the fields of a let-bound record of cheap fields.
+
+     let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
+     let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body[x.fi := vi],
+     when every vi is a variable, a constant or a field path. *)
+  Definition tlet_rec_dots_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCLet x ((NNRCBinop OpRecConcat _ _) as t) body =>
+      match nnrc_let_rec_dots_fields t with
+      | Some fields =>
+        if forallb nnrc_let_rec_dots_cheap (map snd fields)
+        then
+          if NoDup_dec (map fst fields)
+          then
+            if in_dec string_dec x (nnrc_free_vars t)
+            then e
+            else NNRCLet x t (nnrc_let_rec_dots_replace x fields (nnrc_free_vars t) body)
+          else e
+        else e
+      | None => e
+      end
+    | _ => e
+    end.
+
+  Lemma tlet_rec_dots_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tlet_rec_dots_fun e).
+  Proof.
+    destruct e as [ | | | | |x t body| | | | ]; try reflexivity.
+    destruct t as [ | | |b t1 t2| | | | | | ]; try reflexivity.
+    destruct b; try reflexivity.
+    unfold tlet_rec_dots_fun.
+    destruct (nnrc_let_rec_dots_fields (NNRCBinop OpRecConcat t1 t2))
+      as [fields| ] eqn:Ht; try reflexivity.
+    destruct (forallb nnrc_let_rec_dots_cheap (map snd fields)); try reflexivity.
+    destruct (NoDup_dec (map fst fields)); try reflexivity.
+    destruct (in_dec string_dec x (nnrc_free_vars (NNRCBinop OpRecConcat t1 t2)));
+      try reflexivity.
+    apply tnnrc_let_rec_dots_law; trivial.
+  Qed.
+
+  Lemma tlet_rec_dots_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tlet_rec_dots_fun e).
+  Proof.
+    destruct e as [ | | | | |x t body| | | | ]; try reflexivity.
+    destruct t as [ | | |b t1 t2| | | | | | ]; try reflexivity.
+    destruct b; try reflexivity.
+    unfold tlet_rec_dots_fun.
+    destruct (nnrc_let_rec_dots_fields (NNRCBinop OpRecConcat t1 t2))
+      as [fields| ] eqn:Ht; try reflexivity.
+    destruct (forallb nnrc_let_rec_dots_cheap (map snd fields)); try reflexivity.
+    destruct (NoDup_dec (map fst fields)); try reflexivity.
+    destruct (in_dec string_dec x (nnrc_free_vars (NNRCBinop OpRecConcat t1 t2)));
+      try reflexivity.
+    apply nnrc_let_rec_dots_law; trivial.
+  Qed.
+
+  Definition tlet_rec_dots_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let/rec dots" (* name *)
+         "Read the fields of a let-bound record of variables, constants and field paths directly from their source" (* description *)
+         "tlet_rec_dots_fun" (* lemma name *)
+         tlet_rec_dots_fun (* lemma *).
+
+  Definition tlet_rec_dots_step_correct {model:basic_model}
+    := mkOptimizerStepModel tlet_rec_dots_step tlet_rec_dots_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1494,6 +1560,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tlet_rec_dots_step
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
@@ -1533,6 +1600,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tlet_rec_dots_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
