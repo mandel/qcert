@@ -1145,6 +1145,21 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** flatten/for hoist guard: a test in the body of a loop that does not
+      depend on the iteration is made once, before the loop. *)
+  Definition tfor_hoist_guard_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCUnop OpFlatten (NNRCFor x e1 e2) =>
+      match nnrc_first_guard (x::nil) e2 with
+      | Some (g,e2') =>
+        if vars_disjoint (nnrc_guard_binds g) (x :: nnrc_free_vars e1)
+        then nnrc_guard_plug g (NNRCUnop OpFlatten (NNRCFor x e1 e2'))
+        else e
+      | None => e
+      end
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [

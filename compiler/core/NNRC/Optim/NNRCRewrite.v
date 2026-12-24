@@ -694,6 +694,95 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** ** Guards
+
+      A guard is a test whose other branch is the empty bag, or a let. The
+      body of a loop often is a tower of guards on top of the expression it
+      returns: [nnrc_guard_plug g e] is the guard [g] on top of [e]. *)
+
+  Definition vars_disjoint (l1 l2:list var) : bool :=
+    forallb (fun x => if in_dec string_eqdec x l2 then false else true) l1.
+
+  Inductive nnrc_guard : Set :=
+  | GuardThen : nnrc -> nnrc_guard
+  | GuardElse : nnrc -> nnrc_guard
+  | GuardLeft : nnrc -> var -> var -> nnrc_guard
+  | GuardRight : nnrc -> var -> var -> nnrc_guard
+  | GuardLet : var -> nnrc -> nnrc_guard.
+
+  Definition nnrc_guard_plug (g:nnrc_guard) (e:nnrc) : nnrc :=
+    match g with
+    | GuardThen e1 => NNRCIf e1 e (NNRCConst (dcoll nil))
+    | GuardElse e1 => NNRCIf e1 (NNRCConst (dcoll nil)) e
+    | GuardLeft e1 xl xr => NNRCEither e1 xl e xr (NNRCConst (dcoll nil))
+    | GuardRight e1 xl xr => NNRCEither e1 xl (NNRCConst (dcoll nil)) xr e
+    | GuardLet x e1 => NNRCLet x e1 e
+    end.
+
+  (** The expression a guard looks at, and the variable it binds in the
+      expression below it. *)
+  Definition nnrc_guard_head (g:nnrc_guard) : nnrc :=
+    match g with
+    | GuardThen e1 | GuardElse e1 => e1
+    | GuardLeft e1 _ _ | GuardRight e1 _ _ => e1
+    | GuardLet _ e1 => e1
+    end.
+
+  Definition nnrc_guard_binds (g:nnrc_guard) : list var :=
+    match g with
+    | GuardThen _ | GuardElse _ => nil
+    | GuardLeft _ xl _ => xl :: nil
+    | GuardRight _ _ xr => xr :: nil
+    | GuardLet x _ => x :: nil
+    end.
+
+  Definition nnrc_is_nil (e:nnrc) : bool :=
+    match e with
+    | NNRCConst (dcoll nil) => true
+    | _ => false
+    end.
+
+  (** Moving [g2] from right below [g1] to right above it, with [e] below
+      both, captures no variable. *)
+  Definition nnrc_guard_swap_ok (g1 g2:nnrc_guard) (e:nnrc) : bool :=
+    vars_disjoint (nnrc_guard_binds g2) (nnrc_free_vars (nnrc_guard_head g1))
+    && forallb (fun x => if in_dec string_eqdec x (nnrc_guard_binds g1)
+                         then if in_dec string_eqdec x (nnrc_free_vars e) then false else true
+                         else true)
+               (nnrc_guard_binds g2).
+
+  (** [nnrc_first_guard bound e = Some (g,e')]: [g] is the first guard of
+      the tower [e] that uses no variable of [bound] nor of the guards
+      above it, and [e'] is [e] without it. *)
+  Definition nnrc_first_guard_step (bound:list var) (g:nnrc_guard) (e:nnrc)
+             (below:option (nnrc_guard*nnrc)) : option (nnrc_guard*nnrc) :=
+    if vars_disjoint (nnrc_free_vars (nnrc_guard_head g)) bound
+    then Some (g,e)
+    else match below with
+         | Some (g',e') =>
+           if nnrc_guard_swap_ok g g' e' then Some (g', nnrc_guard_plug g e') else None
+         | None => None
+         end.
+
+  Fixpoint nnrc_first_guard (bound:list var) (e:nnrc) : option (nnrc_guard*nnrc) :=
+    match e with
+    | NNRCIf e1 e2 e3 =>
+      if nnrc_is_nil e3
+      then nnrc_first_guard_step bound (GuardThen e1) e2 (nnrc_first_guard bound e2)
+      else if nnrc_is_nil e2
+           then nnrc_first_guard_step bound (GuardElse e1) e3 (nnrc_first_guard bound e3)
+           else None
+    | NNRCEither e1 xl e2 xr e3 =>
+      if nnrc_is_nil e3
+      then nnrc_first_guard_step bound (GuardLeft e1 xl xr) e2 (nnrc_first_guard (xl::bound) e2)
+      else if nnrc_is_nil e2
+           then nnrc_first_guard_step bound (GuardRight e1 xl xr) e3 (nnrc_first_guard (xr::bound) e3)
+           else None
+    | NNRCLet x e1 e2 =>
+      nnrc_first_guard_step bound (GuardLet x e1) e2 (nnrc_first_guard (x::bound) e2)
+    | _ => None
+    end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
