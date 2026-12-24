@@ -68,23 +68,34 @@ Parameter float_ceil : float -> float.
 
 Definition float_eq : float -> float -> bool := PrimFloat.eqb.
 
-Conjecture float_eq_correct :
-  forall f1 f2, (float_eq f1 f2 = true <-> f1 = f2).
-
 Require Import EquivDec.
+
+(** Leibniz equality of floats, decided on their specification
+    [SpecFloat.spec_float]: a single NaN, equal to itself, and two distinct
+    zeros. This differs from [float_eq], the IEEE 754 comparison. *)
 Lemma float_eq_dec : EqDec float eq.
 Proof.
   unfold EqDec.
   intros x y.
-  case_eq (float_eq x y); intros eqq.
+  assert (dec : forall a b : SpecFloat.spec_float, {a = b} + {a <> b})
+    by (repeat decide equality).
+  (* [Prim2SF] is unfolded in the computed terms: extraction walks the body
+     of this lemma even though it is given an OCaml realization, and would
+     otherwise emit [FloatOps.Z.frexp] and unrealized Uint63 operations. *)
+  let px := eval cbv [FloatOps.Prim2SF FloatOps.Z.frexp] in (FloatOps.Prim2SF x) in
+  let py := eval cbv [FloatOps.Prim2SF FloatOps.Z.frexp] in (FloatOps.Prim2SF y) in
+  destruct (dec px py) as [eqq | neq].
   + left.
+    red.
+    rewrite <- (FloatAxioms.SF2Prim_Prim2SF x).
+    rewrite <- (FloatAxioms.SF2Prim_Prim2SF y).
     f_equal.
-    apply float_eq_correct in eqq.
-    trivial.
-  + right; intros eqq2.
-    red in eqq2.
-    apply float_eq_correct in eqq2.
-    congruence.
+    exact eqq.
+  + right; intros eqq.
+    apply neq.
+    change (FloatOps.Prim2SF x = FloatOps.Prim2SF y).
+    f_equal.
+    exact eqq.
 Defined.
 
 Parameter float_pow : float -> float -> float.

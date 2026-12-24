@@ -77,7 +77,13 @@ Extract Inlined Constant float_log10 => "(fun x -> Float.log10 x)".
 Extract Inlined Constant float_ceil => "(fun x -> Float.ceil x)".
 
 Extract Constant float_eq => "(fun n1 n2 -> n1 = n2)".
-(* Extract Constant float_eq_dec => "(fun n1 n2 -> n1 = n2)". *)
+(* [float_eq_dec] decides equality of Rocq's primitive floats, not IEEE
+   equality: the single NaN is equal to itself, and [+0.] and [-0.] differ.
+   In OCaml, [x <> x] holds exactly for the NaNs (all of which stand for that
+   single NaN), and [1. /. x] separates the two zeros. It differs from [=]
+   only on NaN and on signed zeros. *)
+Extract Constant float_eq_dec =>
+  "(fun (x:float) (y:float) -> if x <> x then y <> y else x = y && (x <> 0. || 1. /. x = 1. /. y))".
 
 
 Extract Inlined Constant float_pow => "(fun x y -> x ** y)".
