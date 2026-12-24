@@ -702,7 +702,7 @@ Section NNRCRewrite.
       the variable [v] at that place. Only one occurrence is taken: two
       occurrences of an expression can have different types. *)
 
-  Definition vars_disjoint (l1 l2:list var) : bool :=
+  Definition invariant_vars_disjoint (l1 l2:list var) : bool :=
     forallb (fun x => if in_dec string_eqdec x l2 then false else true) l1.
 
   Fixpoint nnrc_has_loop (e:nnrc) : bool :=
@@ -718,7 +718,7 @@ Section NNRCRewrite.
     end.
 
   Fixpoint nnrc_extract_invariant (v:var) (bound:list var) (e:nnrc) : option (nnrc*nnrc) :=
-    if nnrc_has_loop e && vars_disjoint (nnrc_free_vars e) bound
+    if nnrc_has_loop e && invariant_vars_disjoint (nnrc_free_vars e) bound
     then Some (e, NNRCVar v)
     else
       match e with
@@ -793,3 +793,234 @@ End NNRCRewrite.
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
 (* Global Hint Rewrite subst_var_preserves : nnrc_rew. *)
 
+
+(* Split a hypothesis [nnrc_extract_invariant v bound e = Some _] into the
+   cases of the definition *)
+Ltac nnrc_extract_cases H :=
+  cbn [nnrc_extract_invariant] in H;
+  repeat match type of H with
+         | context [if ?c then _ else _] =>
+           let E := fresh "cond" in destruct c eqn:E
+         | context [match nnrc_extract_invariant ?v ?b ?e with _ => _ end] =>
+           let E := fresh "ext" in destruct (nnrc_extract_invariant v b e) as [[? ?] | ] eqn:E
+         end;
+  try discriminate; inversion H; subst; clear H.
+
+Section NNRCExtractInvariant.
+  Local Open Scope nnrc_scope.
+  Context {fruntime:foreign_runtime}.
+
+  (** ** Loop invariants: properties of [nnrc_extract_invariant] *)
+
+  Lemma invariant_vars_disjoint_not_in l1 l2 y :
+    invariant_vars_disjoint l1 l2 = true -> In y l2 -> ~ In y l1.
+  Proof.
+    unfold invariant_vars_disjoint; intros H iny2 iny1.
+    rewrite forallb_forall in H.
+    specialize (H y iny1).
+    destruct (in_dec string_eqdec y l2); [discriminate | contradiction].
+  Qed.
+
+  (** The expression taken out of a loop uses none of the variables of [bound] *)
+  Lemma nnrc_extract_invariant_not_bound v (e:nnrc) bound f e' :
+    nnrc_extract_invariant v bound e = Some (f,e') ->
+    forall y, In y bound -> ~ In y (nnrc_free_vars f).
+  Proof.
+    revert bound f e'.
+    induction e; intros bound f' e' H y iny; nnrc_extract_cases H;
+      try (apply andb_prop in cond; destruct cond as [_ dis];
+           exact (invariant_vars_disjoint_not_in _ _ _ dis iny));
+      eauto using in_cons.
+  Qed.
+
+  (** Once [v] holds the value of the expression taken out, the rest
+      evaluates as the original expression did. *)
+  Lemma nnrc_extract_invariant_eval v (e:nnrc) bound f e' :
+    nnrc_extract_invariant v bound e = Some (f,e') ->
+    ~ In v (nnrc_free_vars e) ->
+    ~ In v (nnrc_bound_vars e) ->
+    forall (h:brand_relation_t) cenv env d,
+      @nnrc_eval _ h cenv env f = Some d ->
+      @nnrc_eval _ h cenv ((v,d)::env) e' = @nnrc_eval _ h cenv env e.
+  Proof.
+    intros H nfree nbound h cenv.
+    revert bound f e' H nfree nbound.
+    assert (drop: forall env d a, ~ In v (nnrc_free_vars a) ->
+               @nnrc_eval _ h cenv ((v,d)::env) a = @nnrc_eval _ h cenv env a)
+      by (intros env d a nin; exact (nnrc_eval_remove_free_env nil v d env a nin)).
+    assert (under: forall a a' f x,
+               v <> x ->
+               ~ In x (nnrc_free_vars f) ->
+               (forall env d, @nnrc_eval _ h cenv env f = Some d ->
+                         @nnrc_eval _ h cenv ((v,d)::env) a' = @nnrc_eval _ h cenv env a) ->
+               forall env d dx,
+                 @nnrc_eval _ h cenv env f = Some d ->
+                 @nnrc_eval _ h cenv ((x,dx)::(v,d)::env) a' = @nnrc_eval _ h cenv ((x,dx)::env) a).
+    { intros a a' f x neq nin IH env d dx evf.
+      rewrite <- (IH ((x,dx)::env) d).
+      - apply (nnrc_eval_swap_neq nil x dx v d env a'); congruence.
+      - rewrite <- evf. exact (nnrc_eval_remove_free_env nil x dx env f nin). }
+    assert (keep: forall a x,
+               v <> x ->
+               ~ In v (remove string_eqdec x (nnrc_free_vars a)) ->
+               forall env d dx,
+                 @nnrc_eval _ h cenv ((x,dx)::(v,d)::env) a = @nnrc_eval _ h cenv ((x,dx)::env) a).
+    { intros a x neq nin env d dx.
+      apply (nnrc_eval_remove_free_env ((x,dx)::nil) v d env a).
+      intros inn; apply nin; apply remove_in_neq; congruence. }
+    induction e; intros bound f' e' H nfree nbound env dv evf;
+      nnrc_extract_cases H;
+      try (unfold nnrc_eval at 1; simpl; dest_eqdec; [symmetry; exact evf | congruence]);
+      simpl in nfree, nbound.
+    all: repeat rewrite in_app_iff in nfree; repeat (rewrite in_app_iff in nbound || simpl in nbound).
+    all: assert (nb: forall x r e2 e2', nnrc_extract_invariant v (x::r) e2 = Some (f',e2') ->
+                    ~ In x (nnrc_free_vars f'))
+      by (intros x r a a' E; exact (nnrc_extract_invariant_not_bound v a _ _ _ E x (in_eq _ _))).
+    - (* binop, left *)
+      pose proof (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (drop env dv e2 ltac:(tauto)) as D.
+      unfold nnrc_eval in *; simpl; rewrite IH, D; reflexivity.
+    - (* binop, right *)
+      pose proof (IHe2 _ _ _ ext0 ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (drop env dv e1 ltac:(tauto)) as D.
+      unfold nnrc_eval in *; simpl; rewrite IH, D; reflexivity.
+    - (* unop *)
+      pose proof (IHe _ _ _ ext nfree nbound env dv evf) as IH.
+      unfold nnrc_eval in *; simpl; rewrite IH; reflexivity.
+    - (* let, bound expression *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      pose proof (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (fun dx => keep e2 x neq ltac:(tauto) env dv dx) as K.
+      unfold nnrc_eval in *; simpl; rewrite IH.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); trivial.
+    - (* let, body *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      assert (nine2: ~ In v (nnrc_free_vars e2))
+        by (intro; apply nfree; right; apply remove_in_neq; congruence).
+      pose proof (fun dx => under e2 n0 f' x neq (nb _ _ _ _ ext0)
+                                  (IHe2 _ _ _ ext0 nine2 ltac:(tauto)) env dv dx evf) as U.
+      pose proof (drop env dv e1 ltac:(tauto)) as D.
+      unfold nnrc_eval in *; simpl; rewrite D.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); trivial.
+    - (* for, collection *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      pose proof (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (fun dx => keep e2 x neq ltac:(tauto) env dv dx) as K.
+      unfold nnrc_eval in *; simpl; rewrite IH.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [ [] | ]; trivial.
+      f_equal; apply lift_map_ext; intros; apply K.
+    - (* for, body *)
+      rename v0 into x.
+      assert (neq: v <> x) by (intro; subst; tauto).
+      assert (nine2: ~ In v (nnrc_free_vars e2))
+        by (intro; apply nfree; right; apply remove_in_neq; congruence).
+      pose proof (fun dx => under e2 n0 f' x neq (nb _ _ _ _ ext0)
+                                  (IHe2 _ _ _ ext0 nine2 ltac:(tauto)) env dv dx evf) as U.
+      pose proof (drop env dv e1 ltac:(tauto)) as D.
+      unfold nnrc_eval in *; simpl; rewrite D.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [ [] | ]; trivial.
+      f_equal; apply lift_map_ext; intros; apply U.
+    - (* if, condition *)
+      pose proof (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (drop env dv e2 ltac:(tauto)) as D2.
+      pose proof (drop env dv e3 ltac:(tauto)) as D3.
+      unfold nnrc_eval in *; simpl; rewrite IH, D2, D3; reflexivity.
+    - (* if, then *)
+      pose proof (IHe2 _ _ _ ext0 ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (drop env dv e1 ltac:(tauto)) as D1.
+      pose proof (drop env dv e3 ltac:(tauto)) as D3.
+      unfold nnrc_eval in *; simpl; rewrite IH, D1, D3; reflexivity.
+    - (* if, else *)
+      pose proof (IHe3 _ _ _ ext1 ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (drop env dv e1 ltac:(tauto)) as D1.
+      pose proof (drop env dv e2 ltac:(tauto)) as D2.
+      unfold nnrc_eval in *; simpl; rewrite IH, D1, D2; reflexivity.
+    - (* either, scrutinee *)
+      rename v0 into xl, v1 into xr.
+      assert (neql: v <> xl) by (intro; subst; tauto).
+      assert (neqr: v <> xr) by (intro; subst; tauto).
+      pose proof (IHe1 _ _ _ ext ltac:(tauto) ltac:(tauto) env dv evf) as IH.
+      pose proof (fun dx => keep e2 xl neql ltac:(tauto) env dv dx) as Kl.
+      pose proof (fun dx => keep e3 xr neqr ltac:(tauto) env dv dx) as Kr.
+      unfold nnrc_eval in *; simpl; rewrite IH.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [ [] | ]; simpl; trivial.
+    - (* either, left branch *)
+      rename v0 into xl, v1 into xr.
+      assert (neql: v <> xl) by (intro; subst; tauto).
+      assert (neqr: v <> xr) by (intro; subst; tauto).
+      assert (nine2: ~ In v (nnrc_free_vars e2))
+        by (intro; apply nfree; right; left; apply remove_in_neq; congruence).
+      pose proof (fun dx => under e2 n0 f' xl neql (nb _ _ _ _ ext0)
+                                  (IHe2 _ _ _ ext0 nine2 ltac:(tauto)) env dv dx evf) as U.
+      pose proof (drop env dv e1 ltac:(tauto)) as D.
+      pose proof (fun dx => keep e3 xr neqr ltac:(tauto) env dv dx) as Kr.
+      unfold nnrc_eval in *; simpl; rewrite D.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [ [] | ]; simpl; trivial.
+    - (* either, right branch *)
+      rename v0 into xl, v1 into xr.
+      assert (neql: v <> xl) by (intro; subst; tauto).
+      assert (neqr: v <> xr) by (intro; subst; tauto).
+      assert (nine3: ~ In v (nnrc_free_vars e3))
+        by (intro; apply nfree; right; right; apply remove_in_neq; congruence).
+      pose proof (fun dx => under e3 n0 f' xr neqr (nb _ _ _ _ ext1)
+                                  (IHe3 _ _ _ ext1 nine3 ltac:(tauto)) env dv dx evf) as U.
+      pose proof (drop env dv e1 ltac:(tauto)) as D.
+      pose proof (fun dx => keep e2 xl neql ltac:(tauto) env dv dx) as Kl.
+      unfold nnrc_eval in *; simpl; rewrite D.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [ [] | ]; simpl; trivial.
+    - (* group by *)
+      pose proof (IHe _ _ _ ext nfree nbound env dv evf) as IH.
+      unfold nnrc_eval in *; cbn [nnrc_to_nnrc_base]; unfold nnrc_group_by.
+      cbn [nnrc_core_eval]; rewrite IH.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e)); trivial.
+  Qed.
+
+  (** A computation that does not depend on the iteration can be named
+      before the loop, provided it has a value there *)
+  Lemma nnrc_for_invariant_eval v x e1 e2 f e2' :
+    ~ In v (nnrc_free_vars (NNRCFor x e1 e2)) ->
+    ~ In v (nnrc_bound_vars (NNRCFor x e1 e2)) ->
+    nnrc_extract_invariant v (x::nil) e2 = Some (f,e2') ->
+    forall (h:brand_relation_t) cenv env d,
+      @nnrc_eval _ h cenv env f = Some d ->
+      @nnrc_eval _ h cenv env (NNRCLet v f (NNRCFor x e1 e2'))
+      = @nnrc_eval _ h cenv env (NNRCFor x e1 e2).
+  Proof.
+    intros nfree nbound ext h cenv env d evf.
+    simpl in nfree, nbound.
+    rewrite in_app_iff in nfree.
+    rewrite in_app_iff in nbound.
+    assert (neq: v <> x) by (intro; subst; tauto).
+    assert (nine2: ~ In v (nnrc_free_vars e2))
+      by (intro; apply nfree; right; apply remove_in_neq; congruence).
+    assert (nxf: ~ In x (nnrc_free_vars f))
+      by exact (nnrc_extract_invariant_not_bound _ _ _ _ _ ext x (in_eq _ _)).
+    assert (body: forall dx, @nnrc_eval _ h cenv ((x,dx)::(v,d)::env) e2'
+                        = @nnrc_eval _ h cenv ((x,dx)::env) e2).
+    { intros dx.
+      transitivity (@nnrc_eval _ h cenv ((v,d)::(x,dx)::env) e2').
+      - apply (nnrc_eval_swap_neq nil x dx v d env e2'); congruence.
+      - apply (nnrc_extract_invariant_eval v e2 _ _ _ ext nine2); [tauto | ].
+        rewrite <- evf.
+        exact (nnrc_eval_remove_free_env nil x dx env f nxf). }
+    assert (coll: @nnrc_eval _ h cenv ((v,d)::env) e1 = @nnrc_eval _ h cenv env e1)
+      by (apply (nnrc_eval_remove_free_env nil v d env e1); tauto).
+    unfold nnrc_eval in *; simpl.
+    rewrite evf, coll.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [ [] | ]; trivial.
+    simpl; f_equal; apply lift_map_ext; intros; apply body.
+  Qed.
+
+  (** [flatten(let x = e1 in e2) ≡ let x = e1 in flatten(e2)] *)
+  Lemma nnrc_flatten_let x (e1 e2:nnrc) :
+    nnrc_eq (NNRCUnop OpFlatten (NNRCLet x e1 e2))
+            (NNRCLet x e1 (NNRCUnop OpFlatten e2)).
+  Proof.
+    unfold nnrc_eq; intros ? ? ? ? _.
+    unfold nnrc_eval; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); reflexivity.
+  Qed.
+End NNRCExtractInvariant.
