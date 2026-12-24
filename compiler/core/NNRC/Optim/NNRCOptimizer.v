@@ -1359,7 +1359,7 @@ Section NNRCOptimizer.
              {logger:optimizer_logger string nnrc}
              (opc:optim_phases_config)
     : nnrc -> nnrc :=
-    run_phases tnnrc_map_deep nnrc_size tnnrc_optim_list opc.
+    nnrc_run_phases opc.
 
   Lemma nnrc_optim_top_correctness
         {model:basic_model} {logger:optimizer_logger string nnrc}
@@ -1368,9 +1368,7 @@ Section NNRCOptimizer.
     tnnrc_rewrites_to p (nnrc_optim_top opc p).
   Proof.
     unfold nnrc_optim_top.
-    apply run_phases_correctness.
-    - intros. apply tnnrc_map_deep_correctness; auto.
-    - apply tnnrc_optim_list_correct.
+    apply nnrc_run_phases_correctness.
   Qed.
 
   Section default.
@@ -1415,8 +1413,22 @@ Section NNRCOptimizer.
       vm_compute; trivial.
     Qed.
   
+    (** The steps that move computations out of loops run in a phase of
+        their own, after the default one: before the loops are fused, they
+        would keep the collections that the fusion removes. *)
+    Definition nnrc_loops_optim_list {fruntime:foreign_runtime} : list string
+      := nnrc_default_optim_list ++ [ optim_step_name tfor_invariant_step ].
+
+    Remark nnrc_loops_optim_list_all_valid {fruntime:foreign_runtime}
+      : valid_optims tnnrc_optim_list nnrc_loops_optim_list = (nnrc_loops_optim_list,nil).
+    Proof.
+      vm_compute; trivial.
+    Qed.
+
     Definition default_nnrc_optim_phases {fruntime:foreign_runtime} :=
-      ("[nnrc] default"%string,nnrc_default_optim_list,10)::nil.
+      ("[nnrc] default"%string,nnrc_default_optim_list,10)
+        :: (nnrc_loops_phase_name,nnrc_loops_optim_list,10)
+        :: nil.
 
   End default.
   
