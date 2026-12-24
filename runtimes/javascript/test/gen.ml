@@ -504,11 +504,13 @@ let large_group_by () =
 
 (* contains indexes an array the second time it is tested: sequences of tests,
    some of values that only the longer collections have, on arrays that grow.
-   One time in three, a union appends values without a key. *)
+   The runtime only scans a bag of fewer than 8 elements: some arrays start
+   below that length and grow past it.  One time in three, a union appends values without a key. *)
 let contains_sequence () =
   let g = large_elements () in
   let early = few (2 + int 20) g and late = few (1 + int 10) g in
-  let call, union, any, line = shared (repeat (int 40) early) in
+  let size = if chance 30 then int 8 else 8 + int 32 in
+  let call, union, any, line = shared (repeat size early) in
   let value () =
     match int 10 with
     | 0 -> g ()
@@ -534,6 +536,43 @@ let contains_sequence () =
   done;
   line [ ("label", quote "shared arrays") ]
 
+(* bagLookup and contains on the same arrays, which keep the indexes of both.
+   Half of the sequences look up first, the others test first. *)
+let mixed_sequence () =
+  let plain () =
+    pick [ Coq_ejbigint 0; Coq_ejbigint 1; Coq_ejnumber 0.; Coq_ejnumber (-0.);
+           Coq_ejstring "1"; Coq_ejbool true; Coq_ejnull ]
+  in
+  let values =
+    if chance 25 then pool lookup_key
+    else few 4 (fun () -> if chance 30 then sum_of plain else plain ())
+  in
+  let row = rows values in
+  let present = few 6 row in
+  let size = if chance 30 then int 8 else 8 + int 16 in
+  let call, union, any, line = shared (repeat size present) in
+  let lookup on = ignore (call on EJsonRuntimeBagLookup [ field (); values () ]) in
+  let test on =
+    let v = if chance 70 then present () else row () in
+    ignore (call ~before:[ v ] on EJsonRuntimeContains [])
+  in
+  let several op = for _ = 0 to int 3 do op (any ()) done in
+  let first, second = if chance 50 then (lookup, test) else (test, lookup) in
+  (* once, then the other, then the first again, on the same array *)
+  first 0;
+  second 0;
+  first 0;
+  second 0;
+  for _ = 1 to 3 do
+    union (any ()) (repeat (1 + int 6) (fun () -> if chance 70 then present () else row ()));
+    let on = any () in
+    first on;
+    second on;
+    several lookup;
+    several test
+  done;
+  line [ ("label", quote "mixed use") ]
+
 let large_cases = 100
 
 let large_case op args =
@@ -557,4 +596,5 @@ let () =
   for _ = 1 to large_cases do
     print_endline (large_case EJsonRuntimeGroupBy (large_group_by ()))
   done;
-  for _ = 1 to cases_per_operator do print_endline (contains_sequence ()) done
+  for _ = 1 to cases_per_operator do print_endline (contains_sequence ()) done;
+  for _ = 1 to cases_per_operator do print_endline (mixed_sequence ()) done

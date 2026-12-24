@@ -104,36 +104,38 @@ function identical(x, y, depth) {
  * groupBy the records, the boxes of the groups and their arrays. */
 const DEPTH = { bagLookup: 2, contains: 0, distinct: 2, groupBy: 5 };
 
-function likeReference(runtime, op, args) {
+const outcome = (runtime, name, args) => {
+  try {
+    return { value: runtime(name)(...args) };
+  } catch (err) {
+    return { error: `${err.name}: ${err.message}` };
+  }
+};
+
+/* Does `first`, the outcome of a call, agree with the reference, as well as
+ * `again` more calls of the operator? */
+function likeReference(runtime, op, args, first, again) {
   if (!has(REFERENCES, op)) return true;
-  const outcome = (name) => {
-    try {
-      return { value: runtime(name)(...args) };
-    } catch (err) {
-      return { error: err.message };
-    }
-  };
-  const reference = outcome(REFERENCES[op]);
+  const reference = outcome(runtime, REFERENCES[op], args);
   const like = (found) => found.error !== undefined || reference.error !== undefined
     ? found.error === reference.error
     : identical(found.value, reference.value, DEPTH[op]);
-  /* contains indexes an array on its second call: call each operator enough
-   * times to use what it keeps. */
-  return [1, 2, 3].every(() => like(outcome(op)));
+  if (!like(first)) return false;
+  for (let i = 0; i < again; i += 1) {
+    if (!like(outcome(runtime, op, args))) return false;
+  }
+  return true;
 }
 
 /* Calls the operator of a case on `args`.  `agrees` says whether this is what
- * Rocq does: when Rocq returns None, the result is free. */
-function run(runtime, c, args, slack) {
-  const diff = { case: c, slack };
-  try {
-    diff.result = runtime(c.op)(...args);
-  } catch (err) {
-    diff.error = `${err.name}: ${err.message}`;
-  }
+ * Rocq does: when Rocq returns None, the result is free.  `again` is the number
+ * of further calls compared with the reference. */
+function run(runtime, c, args, slack, again) {
+  const first = outcome(runtime, c.op, args);
+  const diff = { case: c, slack, result: first.value, error: first.error };
   /* values are immutable in Rocq */
   diff.modified = !args.every((a, i) => same(a, c.args[i]));
-  diff.unlikeReference = !likeReference(runtime, c.op, args);
+  diff.unlikeReference = !likeReference(runtime, c.op, args, first, again);
   diff.agrees = !diff.modified && !diff.unlikeReference &&
     (c.expected === undefined || (diff.error === undefined && same(diff.result, c.expected)));
   return diff;
@@ -312,13 +314,16 @@ function main(file, showKnown) {
       for (const step of c.steps) {
         const args = step.args.map(
           (a, i) => i === (step.at || 0) ? colls[step.on] : decode(a, false));
-        const diff = run(runtime, step, args, false);
+        /* once: the sequence itself repeats the calls, in its own order */
+        const diff = run(runtime, step, args, false, 0);
         count(`${step.op} (${c.label || 'sequences'})`, step, () => [diff]);
         if (step.op === 'union') colls.push(diff.result);
       }
     } else {
       count(c.label === undefined ? c.op : `${c.op} (${c.label})`, c, () => [false, true].map(
-        (slack) => run(runtime, c, c.args.map((a) => decode(a, slack)), slack)));
+        /* contains indexes an array on its second call: call enough times to
+         * use what an operator keeps */
+        (slack) => run(runtime, c, c.args.map((a) => decode(a, slack)), slack, 2)));
     }
   }
 
