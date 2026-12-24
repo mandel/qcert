@@ -682,6 +682,56 @@ Section TNNRCRewrite.
       repeat (econstructor; eauto 2).
     Qed.
 
+  Lemma teither_left_let_arrow e1 xl el xr er :
+    tnnrc_rewrites_to (NNRCEither (NNRCUnop OpLeft e1) xl el xr er)
+                      (NNRCLet xl e1 el).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply either_left_let.
+    - intros.
+      nnrc_inverter.
+      repeat (econstructor; eauto 2).
+  Qed.
+
+  Lemma teither_right_let_arrow e1 xl el xr er :
+    tnnrc_rewrites_to (NNRCEither (NNRCUnop OpRight e1) xl el xr er)
+                      (NNRCLet xr e1 er).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply either_right_let.
+    - intros.
+      nnrc_inverter.
+      repeat (econstructor; eauto 2).
+  Qed.
+
+  Lemma teither_const_left_let_arrow d xl el xr er :
+    tnnrc_rewrites_to (NNRCEither (NNRCConst (dleft d)) xl el xr er)
+                      (NNRCLet xl (NNRCConst d) el).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply either_const_left_let.
+    - intros.
+      nnrc_inverter.
+      destruct (data_type_Either_inv H1) as [[? [Heq ?]]|[? [Heq ?]]];
+        inversion Heq; subst.
+      econstructor; eauto 2.
+      econstructor; eauto 2.
+  Qed.
+
+  Lemma teither_const_right_let_arrow d xl el xr er :
+    tnnrc_rewrites_to (NNRCEither (NNRCConst (dright d)) xl el xr er)
+                      (NNRCLet xr (NNRCConst d) er).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply either_const_right_let.
+    - intros.
+      nnrc_inverter.
+      destruct (data_type_Either_inv H1) as [[? [Heq ?]]|[? [Heq ?]]];
+        inversion Heq; subst.
+      econstructor; eauto 2.
+      econstructor; eauto 2.
+  Qed.
+
   Lemma tnnrcunop_over_if_arrow op e1 e2 e3:
     tnnrc_rewrites_to
       (NNRCUnop op (NNRCIf e1 e2 e3))

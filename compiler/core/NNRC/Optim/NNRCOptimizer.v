@@ -1461,6 +1461,52 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* either on a value whose constructor is known.
+
+     NNRCEither on a constant left or right, or on an explicit OpLeft or
+     OpRight, takes one branch: it is a let of the payload.  The NRAEnv
+     optimizer has these rules (either/dleft, either/dright, either/left,
+     either/right); NNRC did not, although the translation from NRAEnv and
+     the inlining of lets produce such terms. *)
+  Definition teither_known_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither (NNRCConst (dleft d)) xl el xr er => NNRCLet xl (NNRCConst d) el
+    | NNRCEither (NNRCConst (dright d)) xl el xr er => NNRCLet xr (NNRCConst d) er
+    | NNRCEither (NNRCUnop OpLeft e1) xl el xr er => NNRCLet xl e1 el
+    | NNRCEither (NNRCUnop OpRight e1) xl el xr er => NNRCLet xr e1 er
+    | _ => e
+    end.
+
+  Lemma teither_known_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_known_fun e).
+  Proof.
+    tprove_correctness e.
+    - apply teither_const_left_let_arrow.
+    - apply teither_const_right_let_arrow.
+    - apply teither_left_let_arrow.
+    - apply teither_right_let_arrow.
+  Qed.
+
+  Lemma teither_known_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_known_fun e).
+  Proof.
+    tprove_correctness e.
+    - apply either_const_left_let.
+    - apply either_const_right_let.
+    - apply either_left_let.
+    - apply either_right_let.
+  Qed.
+
+  Definition teither_known_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/known" (* name *)
+         "Take the branch of an either whose scrutinee is a constant left or right, or an explicit left or right" (* description *)
+         "teither_known_fun" (* lemma name *)
+         teither_known_fun (* lemma *).
+
+  Definition teither_known_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_known_step teither_known_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1494,6 +1540,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; teither_known_step
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
@@ -1533,6 +1580,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; teither_known_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
@@ -1612,6 +1660,7 @@ Section NNRCOptimizer.
         ; optim_step_name tproject_over_concat_l_step
         ; optim_step_name tproject_over_project_step
         ; optim_step_name tproject_over_either_step
+        ; optim_step_name teither_known_step
         ; optim_step_name tif_tree_step
         ; optim_step_name tlet_rec_fields_step
         ; optim_step_name teither_tree_step
