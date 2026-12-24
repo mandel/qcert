@@ -670,6 +670,87 @@ Section NNRCOptimizer.
     := mkOptimizerStepModel tinline_let_step tinline_let_fun_correctness.
 
 
+  (* let inline, without copying a computation.
+
+     should_inline_small takes any [a: e1] ⊕ [b: e2] for small, whatever e1
+     and e2 are, so tinline_let_fun copies a record whose fields hold whole
+     computations to each use of the variable.  The translation of an
+     NRAEnv environment application, q1 ◯ₑ ([a: n1] ⊕ [b: n2]), is such a
+     let: inlining it evaluates n1 and n2 once per field read, and the term
+     grows until the cost function rejects the whole phase.
+
+     This variant inlines such a record only when its two fields are
+     small, where a field read of a small expression counts as small. *)
+  Fixpoint should_inline_small_field {fruntime:foreign_runtime} (from:nnrc)
+    := match from with
+       | NNRCVar _
+       | NNRCConst _ => true
+       | NNRCUnop (OpDot _) e => should_inline_small_field e
+       | NNRCUnop u e => is_small_unop u && should_inline_small_field e
+       | _ => false
+       end.
+
+  Fixpoint should_inline_small_nodup {fruntime:foreign_runtime} (from:nnrc)
+    := match from with
+       | NNRCVar _
+       | NNRCConst _ => true
+       | NNRCUnop u e => is_small_unop u && should_inline_small_nodup e
+       | NNRCBinop OpRecConcat (NNRCUnop (OpRec _) e1) (NNRCUnop (OpRec _) e2) =>
+         should_inline_small_field e1 && should_inline_small_field e2
+       | _ => false
+       end.
+
+  Definition should_inline_nodup {fruntime:foreign_runtime} (x:var) (from to:nnrc)
+    := should_inline_small_nodup from
+       || should_inline_few_occurences x to.
+
+  Definition tinline_let_nodup_fun  {fruntime:foreign_runtime}(e:nnrc)
+    := match e with
+       | NNRCLet x e1 e2 =>
+         if should_inline_nodup x e1 e2
+         then nnrc_subst (unshadow_simpl (nnrc_free_vars e1) e2) x e1
+         else e
+       | _ => e
+       end.
+
+  Lemma tinline_let_nodup_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tinline_let_nodup_fun e).
+  Proof.
+    tprove_correctness e.
+    apply tlet_inline_arrow.
+  Qed.
+
+    Definition tinline_let_nodup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let inline nodup" (* name *)
+         "Inline let statements heuristically deemed suitable for inlining, without copying a record whose fields are not small" (* description *)
+         "tinline_let_nodup_fun" (* lemma name *)
+         tinline_let_nodup_fun (* lemma *).
+
+  Definition tinline_let_nodup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tinline_let_nodup_step tinline_let_nodup_fun_correctness.
+
+  (* The variant inlines only where tinline_let_fun does. *)
+  Lemma should_inline_small_nodup_small {fruntime:foreign_runtime} (e:nnrc) :
+    should_inline_small_nodup e = true -> should_inline_small e = true.
+  Proof.
+    induction e; simpl; trivial;
+      [ destruct b; trivial; destruct e1; trivial; destruct u; trivial;
+        destruct e2; trivial; destruct u; trivial
+      | rewrite !Bool.andb_true_iff; intros [? ?]; auto ].
+  Qed.
+
+  Lemma tinline_let_nodup_fun_inlines_less {fruntime:foreign_runtime} (e:nnrc) :
+    tinline_let_nodup_fun e = e \/ tinline_let_nodup_fun e = tinline_let_fun e.
+  Proof.
+    destruct e; simpl; auto.
+    unfold should_inline_nodup, should_inline.
+    destruct (should_inline_small_nodup e1) eqn:Hsmall; simpl.
+    - rewrite (should_inline_small_nodup_small _ Hsmall); simpl; auto.
+    - destruct (should_inline_few_occurences v e2); simpl; auto.
+      rewrite Bool.orb_true_r; auto.
+  Qed.
+
   (* push map through either and if *)
   (* Java equivalent: NnrcOptimizer.[same] *)
     Definition tfor_over_if_nil_fun  {fruntime:foreign_runtime}(e:nnrc)
@@ -1494,6 +1575,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tinline_let_nodup_step
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
@@ -1533,6 +1615,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tinline_let_nodup_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
@@ -1583,7 +1666,7 @@ Section NNRCOptimizer.
     (* Java equivalent: NnrcOptimizer.head_rew_list *)
     Definition nnrc_default_optim_list {fruntime:foreign_runtime} : list string
     := [
-        optim_step_name tinline_let_step
+        optim_step_name tinline_let_nodup_step
         ; optim_step_name tcount_over_flat_for_either_either_nil_step
         ; optim_step_name tcount_over_flat_for_either_if_nil_step
         ; optim_step_name tmerge_concat_to_concat_step
