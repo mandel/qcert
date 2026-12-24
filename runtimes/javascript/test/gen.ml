@@ -1,0 +1,335 @@
+(*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *)
+
+(* Test cases for the JavaScript runtime: random arguments for each runtime
+   operator, with the result of the evaluation function extracted from Rocq
+   (ejson_runtime_eval).  check.js runs the runtime on them.
+
+   Output: one JSON object per line.  The first one gives the brand hierarchy,
+   the others are cases {"op": name, "args": [v, ...], "expected": v}, without
+   "expected" when Rocq returns None.  Values are encoded as JSON, except:
+   - big integers:  {"$nat": "12"}
+   - floats:        {"$float": "1.5"}, also "-0", "NaN", "Infinity", "-Infinity"
+   - collections:   arrays
+   Record keys of compiled queries never start with a single "$", so these
+   cannot be confused with records.  Dates are written as the runtime
+   represents them, {"$foreign": {"$date": {...}}}, with plain numbers. *)
+
+open Qcert_lib
+open EJson
+open EJsonRuntimeOperators
+open EnhancedData
+open EnhancedEJson
+open SqlDateComponent
+open UriComponent
+
+let cases_per_operator = 400
+
+(* Brand hierarchy (sub, super), transitively closed as Rocq requires. *)
+let hierarchy = [ ("B", "A"); ("C", "B"); ("C", "A") ]
+
+(** Encoding *)
+
+let quote s =
+  let b = Buffer.create 16 in
+  let add = function
+    | ('"' | '\\') as c -> Buffer.add_char b '\\'; Buffer.add_char b c
+    | c when c < ' ' -> Printf.bprintf b "\\u%04x" (Char.code c)
+    | c -> Buffer.add_char b c
+  in
+  Buffer.add_char b '"';
+  String.iter add s;
+  Buffer.add_char b '"';
+  Buffer.contents b
+
+let float_string f =
+  if Float.is_nan f then "NaN"
+  else if f = Float.infinity then "Infinity"
+  else if f = Float.neg_infinity then "-Infinity"
+  else Printf.sprintf "%.17g" f
+
+let list f l = "[" ^ String.concat "," (List.map f l) ^ "]"
+
+let obj fields =
+  "{" ^ String.concat "," (List.map (fun (k, v) -> quote k ^ ":" ^ v) fields) ^ "}"
+
+let rec json = function
+  | Coq_ejnull -> "null"
+  | Coq_ejbool b -> string_of_bool b
+  | Coq_ejbigint n -> obj [ ("$nat", quote (string_of_int n)) ]
+  | Coq_ejnumber f -> obj [ ("$float", quote (float_string f)) ]
+  | Coq_ejstring s -> quote s
+  | Coq_ejarray l -> list json l
+  | Coq_ejobject r -> obj (List.map (fun (k, v) -> (k, json v)) r)
+  | Coq_ejforeign (Coq_enhancedsqldate d) ->
+    let field f = string_of_int (f d) in
+    let date =
+      obj [ ("day", field Sql_date_component.get_day);
+            ("month", field Sql_date_component.get_month);
+            ("year", field Sql_date_component.get_year) ]
+    in
+    obj [ ("$foreign", obj [ ("$date", date) ]) ]
+  | Coq_ejforeign (Coq_enhancedsqldateperiod _) -> failwith "period values are not encoded"
+
+(** Random values.  Small domains, so that equal values are frequent. *)
+
+let st = Random.State.make [| 2024 |]
+let int n = Random.State.int st n
+let chance percent = int 100 < percent
+let pick l = List.nth l (int (List.length l))
+let up_to n g = List.init (int (n + 1)) (fun _ -> g ())
+let subset l = List.filter (fun _ -> chance 50) l
+
+let shuffle l =
+  List.map snd (List.sort compare (List.map (fun x -> (int 1000, x)) l))
+
+(* Extracted integers are OCaml native ints: operands are small enough that no
+   operation overflows.  [factor] is for products.  The extracted toString takes
+   time linear in the value of an integer, so the values of [atom], which it may
+   print, stay small. *)
+let index () = Coq_ejbigint (int 10 - 3)
+let factor () = if chance 85 then index () else Coq_ejbigint (pick [ 100; -100; 1 lsl 30 ])
+let nat () =
+  if chance 85 then index ()
+  else Coq_ejbigint (pick [ 1000; -1000; 1 lsl 31; (1 lsl 53) + 1; -(1 lsl 53) - 1 ])
+
+let finite () =
+  Coq_ejnumber
+    (if chance 80 then pick [ 0.; 1.; -1.; 0.5; 2.5; -2.5; 100. ]
+     else pick [ -0.; 0.1; 0.2; 0.3; 1e16; 1e-7; 1e21 ])
+let number () =
+  if chance 90 then finite ()
+  else Coq_ejnumber (pick [ Float.nan; Float.infinity; Float.neg_infinity ])
+
+let string () =
+  Coq_ejstring
+    (pick [ ""; "a"; "b"; "ab"; "ba"; "abc"; "A"; "a.c"; "a%"; "_b"; "a\nb"; "(a)*"; "\xc3\xa9" ])
+
+let bool () = Coq_ejbool (chance 50)
+
+let date () =
+  let d = Sql_date_component.date_from_parts (1999 + int 3) (1 + int 12) (1 + int 28) in
+  Coq_ejforeign (Coq_enhancedsqldate d)
+
+let strings l = Coq_ejarray (List.map (fun s -> Coq_ejstring s) l)
+
+(* Records are sorted on their keys, as in all normalized values. *)
+let keys = [ "B"; "a"; "b"; "c" ]
+let record g = Coq_ejobject (List.map (fun k -> (k, g ())) (subset keys))
+let fields l = Coq_ejobject l
+let brands () = subset [ "A"; "Any"; "B"; "C"; "D" ]
+
+let atom () =
+  match int 7 with
+  | 0 -> Coq_ejnull
+  | 1 -> Coq_ejbigint (pick [ -100; -1; 0; 1; 2; 3; 100000 ])
+  | 2 -> number ()
+  | 3 -> bool ()
+  | 4 -> date ()
+  | _ -> string ()
+
+let rec value depth =
+  if depth = 0 || chance 50 then atom ()
+  else
+    let v () = value (depth - 1) in
+    match int 5 with
+    | 0 -> Coq_ejarray (up_to 3 v)
+    | 1 -> record v
+    | 2 -> sum (depth - 1)
+    | 3 -> branded (depth - 1)
+    | _ -> fields [ ("a", v ()) ]
+and sum depth = fields [ (pick [ "$left"; "$right" ], value depth) ]
+and branded depth = fields [ ("$class", strings (brands ())); ("$data", value depth) ]
+
+(* The same value, with the elements of its collections in another order. *)
+let rec reorder = function
+  | Coq_ejarray l -> Coq_ejarray (shuffle (List.map reorder l))
+  (* brand names are kept in their canonical order *)
+  | Coq_ejobject r ->
+    Coq_ejobject (List.map (fun (k, v) -> (k, if k = "$class" then v else reorder v)) r)
+  | v -> v
+
+(* A few values, to be drawn several times.  One is a reordering of another. *)
+let pool g =
+  let a = g () in
+  let l = [ a; reorder a; g () ] in
+  fun () -> pick l
+
+let bag g = Coq_ejarray (up_to 5 g)
+let mixed () = pool (fun () -> value 2)
+
+(* Two values that are often equal, or equal up to the order of collections. *)
+let pair g =
+  let a = g () in
+  [ a; (if chance 30 then a else if chance 30 then reorder a else g ()) ]
+
+let two_bags () =
+  let g = mixed () in
+  let b1 = bag g in
+  [ b1; bag g ]
+
+let two g = let a = g () in [ a; g () ]
+
+(** Arguments of each operator, mostly in its domain.  A missing case is a
+    compilation error (see the dune file). *)
+
+let core_args = function
+  | EJsonRuntimeEqual -> pair (mixed ())
+  | EJsonRuntimeCompare -> if chance 50 then pair number else pair nat
+  | EJsonRuntimeToString | EJsonRuntimeToText -> [ value 3 ]
+  | EJsonRuntimeRecConcat | EJsonRuntimeRecMerge ->
+    let g = mixed () in
+    two (fun () -> record g)
+  | EJsonRuntimeRecRemove | EJsonRuntimeRecDot ->
+    [ record (mixed ()); Coq_ejstring (pick keys) ]
+  | EJsonRuntimeRecProject -> [ record (mixed ()); strings (subset keys) ]
+  | EJsonRuntimeArray -> up_to 3 (mixed ())
+  | EJsonRuntimeArrayLength | EJsonRuntimeCount | EJsonRuntimeDistinct -> [ bag (mixed ()) ]
+  | EJsonRuntimeArrayPush -> let g = mixed () in [ bag g; g () ]
+  | EJsonRuntimeArrayAccess | EJsonRuntimeNth -> [ bag (mixed ()); index () ]
+  | EJsonRuntimeEither | EJsonRuntimeToLeft | EJsonRuntimeToRight -> [ sum 2 ]
+  | EJsonRuntimeUnbrand -> [ branded 2 ]
+  | EJsonRuntimeCast -> [ strings (brands ()); branded 1 ]
+  | EJsonRuntimeSingleton -> let g = mixed () in [ Coq_ejarray (up_to 2 g) ]
+  | EJsonRuntimeFlatten ->
+    let g = mixed () in
+    [ bag (fun () -> bag g) ]
+  | EJsonRuntimeUnion | EJsonRuntimeMinus | EJsonRuntimeMin | EJsonRuntimeMax -> two_bags ()
+  | EJsonRuntimeContains -> let g = mixed () in [ g (); bag g ]
+  | EJsonRuntimeSort ->
+    let criterion () = fields [ (pick [ "asc"; "desc" ], Coq_ejstring (pick [ "a"; "b" ])) ] in
+    let row () =
+      fields [ ("a", Coq_ejbigint (int 3 - 1)); ("b", string ()); ("c", index ()) ]
+    in
+    [ Coq_ejarray (up_to 2 criterion); bag (pool row) ]
+  | EJsonRuntimeGroupBy ->
+    (* nested collections in "b": the same elements in two orders *)
+    let row () =
+      let b = pick [ []; [ "x"; "y" ]; [ "y"; "x" ] ] in
+      fields [ ("a", Coq_ejbigint (int 2)); ("b", strings b); ("c", index ()) ]
+    in
+    [ Coq_ejstring (pick [ "g"; "a"; "c" ]); strings (subset [ "a"; "b" ]); bag (pool row) ]
+  | EJsonRuntimeLength -> [ string () ]
+  | EJsonRuntimeSubstring -> [ string (); index (); index () ]
+  | EJsonRuntimeSubstringEnd -> [ string (); index () ]
+  | EJsonRuntimeStringJoin -> [ string (); bag (pool string) ]
+  | EJsonRuntimeLike ->
+    let pattern = String.concat "" (up_to 3 (fun () -> pick [ "a"; "b"; "."; "("; "%"; "_" ])) in
+    [ Coq_ejstring (if chance 10 then "a_b" else pattern); string () ]
+  | EJsonRuntimeNatLt | EJsonRuntimeNatLe | EJsonRuntimeNatPlus | EJsonRuntimeNatMinus
+  | EJsonRuntimeNatDiv | EJsonRuntimeNatRem | EJsonRuntimeNatMinPair | EJsonRuntimeNatMaxPair ->
+    two nat
+  | EJsonRuntimeNatMult -> two factor
+  | EJsonRuntimeNatAbs | EJsonRuntimeNatLog2 | EJsonRuntimeNatSqrt | EJsonRuntimeFloatOfNat ->
+    [ nat () ]
+  | EJsonRuntimeNatSum | EJsonRuntimeNatMin | EJsonRuntimeNatMax | EJsonRuntimeNatArithMean ->
+    [ bag nat ]
+  | EJsonRuntimeFloatSum | EJsonRuntimeFloatArithMean
+  | EJsonRuntimeFloatMin | EJsonRuntimeFloatMax -> [ bag number ]
+  | EJsonRuntimeNatOfFloat -> [ finite () ]
+  | EJsonRuntimeForeign _ -> invalid_arg "core_args"
+
+let date_args = function
+  | EJsonRuntimeDateFromString ->
+    [ Coq_ejstring (pick [ "2000-01-05"; "2000-1-5"; "1999-12-31"; "2024-02-29"; "abc" ]) ]
+  | EJsonRuntimeDateGetYear | EJsonRuntimeDateGetMonth | EJsonRuntimeDateGetDay -> [ date () ]
+  | EJsonRuntimeDateNe | EJsonRuntimeDateLt | EJsonRuntimeDateLe
+  | EJsonRuntimeDateGt | EJsonRuntimeDateGe -> pair date
+  | EJsonRuntimeDateSetYear -> [ date (); Coq_ejbigint (pick [ 1; 1999; 2024 ]) ]
+  | EJsonRuntimeDateSetMonth -> [ date (); Coq_ejbigint (pick [ 0; 1; 2; 12; 13 ]) ]
+  | EJsonRuntimeDateSetDay -> [ date (); Coq_ejbigint (pick [ 0; 1; 28; 31; 32 ]) ]
+  | EJsonRuntimePeriodFromString | EJsonRuntimePeriodPlus
+  | EJsonRuntimePeriodMinus | EJsonRuntimePeriodBetween -> invalid_arg "date_args"
+
+let uri_args = function
+  | EJsonRuntimeUriEncode | EJsonRuntimeUriDecode ->
+    [ Coq_ejstring (pick [ ""; "abc"; "a b"; "a/b?c=d&e"; "!*'()"; "a%20b"; "%41"; "%"; "\xc3\xa9" ]) ]
+
+(* Operators that are not tested, and why. *)
+let not_covered = function
+  | EJsonRuntimeForeign (Coq_enhanced_ejson_sql_date
+                           (EJsonRuntimePeriodFromString | EJsonRuntimePeriodPlus
+                           | EJsonRuntimePeriodMinus | EJsonRuntimePeriodBetween)) ->
+    Some "periods have no OCaml implementation or no common representation"
+  | _ -> None
+
+let args = function
+  | EJsonRuntimeForeign (Coq_enhanced_ejson_sql_date op) -> date_args op
+  | EJsonRuntimeForeign (Coq_enhanced_ejson_uri op) -> uri_args op
+  | op -> core_args op
+
+(* Keep this list in step with the constructors. *)
+let operators =
+  [ EJsonRuntimeEqual; EJsonRuntimeCompare; EJsonRuntimeToString; EJsonRuntimeToText;
+    EJsonRuntimeRecConcat; EJsonRuntimeRecMerge; EJsonRuntimeRecRemove;
+    EJsonRuntimeRecProject; EJsonRuntimeRecDot;
+    EJsonRuntimeArray; EJsonRuntimeArrayLength; EJsonRuntimeArrayPush;
+    EJsonRuntimeArrayAccess;
+    EJsonRuntimeEither; EJsonRuntimeToLeft; EJsonRuntimeToRight;
+    EJsonRuntimeUnbrand; EJsonRuntimeCast;
+    EJsonRuntimeDistinct; EJsonRuntimeSingleton; EJsonRuntimeFlatten; EJsonRuntimeUnion;
+    EJsonRuntimeMinus; EJsonRuntimeMin; EJsonRuntimeMax; EJsonRuntimeNth;
+    EJsonRuntimeCount; EJsonRuntimeContains; EJsonRuntimeSort; EJsonRuntimeGroupBy;
+    EJsonRuntimeLength; EJsonRuntimeSubstring; EJsonRuntimeSubstringEnd;
+    EJsonRuntimeStringJoin; EJsonRuntimeLike;
+    EJsonRuntimeNatLt; EJsonRuntimeNatLe; EJsonRuntimeNatPlus; EJsonRuntimeNatMinus;
+    EJsonRuntimeNatMult; EJsonRuntimeNatDiv; EJsonRuntimeNatRem; EJsonRuntimeNatAbs;
+    EJsonRuntimeNatLog2; EJsonRuntimeNatSqrt; EJsonRuntimeNatMinPair;
+    EJsonRuntimeNatMaxPair; EJsonRuntimeNatSum; EJsonRuntimeNatMin; EJsonRuntimeNatMax;
+    EJsonRuntimeNatArithMean; EJsonRuntimeFloatOfNat;
+    EJsonRuntimeFloatSum; EJsonRuntimeFloatArithMean; EJsonRuntimeFloatMin;
+    EJsonRuntimeFloatMax; EJsonRuntimeNatOfFloat ]
+  @ List.map (fun op -> EJsonRuntimeForeign (Coq_enhanced_ejson_sql_date op))
+    [ EJsonRuntimeDateFromString; EJsonRuntimeDateGetYear; EJsonRuntimeDateGetMonth;
+      EJsonRuntimeDateGetDay; EJsonRuntimeDateNe; EJsonRuntimeDateLt; EJsonRuntimeDateLe;
+      EJsonRuntimeDateGt; EJsonRuntimeDateGe; EJsonRuntimeDateSetYear;
+      EJsonRuntimeDateSetMonth; EJsonRuntimeDateSetDay; EJsonRuntimePeriodFromString;
+      EJsonRuntimePeriodPlus; EJsonRuntimePeriodMinus; EJsonRuntimePeriodBetween ]
+  @ List.map (fun op -> EJsonRuntimeForeign (Coq_enhanced_ejson_uri op))
+    [ EJsonRuntimeUriEncode; EJsonRuntimeUriDecode ]
+
+(** Cases *)
+
+(* The name of the function, as printed by the JavaScript backend. *)
+let name op =
+  string_of_ejson_runtime_op enhanced_foreign_ejson enhanced_foreign_ejson_runtime op
+
+let eval op args =
+  ejson_runtime_eval enhanced_foreign_ejson enhanced_foreign_ejson_runtime hierarchy op args
+
+let case op =
+  (* one case in ten has arbitrary arguments, mostly outside the domain *)
+  let args =
+    let args = args op in
+    if chance 10 then List.map (fun _ -> value 2) args else args
+  in
+  let expected =
+    match op, args with
+    (* Rocq does not say what float_truncate is on these. *)
+    | EJsonRuntimeNatOfFloat, [ Coq_ejnumber f ] when not (Float.is_finite f) -> None
+    | _ -> eval op args
+  in
+  obj ([ ("op", quote (name op)); ("args", list json args) ]
+       @ match expected with None -> [] | Some v -> [ ("expected", json v) ])
+
+let () =
+  let brand (sub, sup) = obj [ ("sub", quote sub); ("sup", quote sup) ] in
+  print_endline (obj [ ("inheritance", list brand hierarchy) ]);
+  List.iter
+    (fun op ->
+       match not_covered op with
+       | Some why -> print_endline (obj [ ("op", quote (name op)); ("notCovered", quote why) ])
+       | None ->
+         for _ = 1 to cases_per_operator do print_endline (case op) done)
+    operators
