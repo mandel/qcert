@@ -423,7 +423,8 @@ function bagLookupFilter(b, s, v) {
   return boxColl(result);
 }
 /* bagLookup is bagLookupFilter with an index, for repeated lookups, and
- * contains is containsScan with one, for repeated tests.
+ * contains is containsScan with one, for repeated tests.  Neither indexes an
+ * array that it searches only once, such as a bag computed in an outer loop.
  *
  * An index relies on this: the array of a collection only grows (union and
  * arrayPush append to it), and its elements do not change.  So a position below
@@ -431,8 +432,9 @@ function bagLookupFilter(b, s, v) {
  * indexed stays true.  A caller of compiled code must therefore not modify an
  * input (the array, or the records in it) between two executions.
  */
-/* array -> field or bagElements -> index, or null for an array that contains has
- * tested once and that has no index */
+/* array -> field or bagElements -> index, or null when that field has been looked
+ * up once (by bagLookup), or the elements tested once (by contains).  An array
+ * that contains has tested once, and nothing else has searched, maps to null. */
 const bagIndexes = new WeakMap();
 const bagElements = Symbol('elements'); /* the index of contains, not a field */
 const containsIndexLength = 8; /* contains only scans a shorter bag: cheaper than an index */
@@ -524,11 +526,16 @@ function valueKeys(content, length) {
   return keys;
 }
 /* The index of the field s of an array: for each kind, a map from a value to the
- * positions, in ascending order, among the first `indexed` ones. */
+ * positions, in ascending order, among the first `indexed` ones.  Returns null
+ * the first time, which it only records. */
 function bagIndex(content, s) {
   const fields = bagFields(content);
   let index = fields.get(s);
   if (index === undefined) {
+    fields.set(s, null);
+    return null;
+  }
+  if (index === null) {
     index = { indexed: 0, plain: new Map(), $left: new Map(), $right: new Map() };
     fields.set(s, index);
   }
@@ -542,6 +549,9 @@ function bagLookup(b, s, v) {
   }
   const length = collLength(b);
   const index = bagIndex(content, s);
+  if (index === null) {
+    return bagLookupFilter(b, s, v);
+  }
   /* Index the positions of b that are not yet.  As the filter, recDot throws on
      an element that is not a record with the field. */
   while (index.indexed < length) {

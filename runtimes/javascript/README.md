@@ -26,9 +26,10 @@ node _build/default/runtimes/javascript/test/check.js \
   _build/default/runtimes/javascript/test/cases.jsonl --all
 ```
 
-`bagLookup` and `contains` keep an index of the arrays they have searched
-(`contains` only for bags of 8 elements or more), which one call on a fresh array
-does not exercise.  Some cases are therefore sequences of calls (`sequence`,
+`bagLookup` and `contains` keep an index of the arrays they search more than once
+(`contains` only for bags of 8 elements or more): the first lookup of a field, or
+the first test, only records that it happened.  One call on a fresh array does
+not exercise the index.  Some cases are therefore sequences of calls (`sequence`,
 `contains_sequence` and `mixed_sequence` in `gen.ml`): lookups, tests of
 membership, or both, in collections that share an array, which `union` extends in
 place between calls, so that the older collections become prefixes of an array
