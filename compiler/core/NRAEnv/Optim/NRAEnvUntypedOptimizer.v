@@ -15,23 +15,33 @@
 (* A phase of NRAEnv rewrites proved for the untyped equivalence [nraenv_eq],
    to be run before a type checker: the typed optimizer (NRAEnvOptimizer.v)
    says nothing about a plan that has no type. A GroupBy whose keys are not
-   sorted has no type, so the phase sorts them.
+   sorted has no type, so the phase sorts them. Some templates of the SQL
+   translation have no type as written either, and the phase applies the
+   rewrites of the typed optimizer that change them, proved here from the
+   untyped laws of NRAEnvRewrite.v.
 
    The existing [run_phases] keeps a rewritten plan only when a cost strictly
    decreases, and sorting keys does not change the size of a plan. This phase
-   therefore applies its steps a fixed number of times, with no cost test. *)
+   therefore applies its steps a fixed number of times, with no cost test.
+   The number of passes is thus bounded, and no step can rewrite its own
+   output forever. *)
 
 Require Import String.
 Require Import List.
 Require Import Equivalence.
 Require Import Morphisms.
 Require Import Setoid.
+Require Import EquivDec.
 Require Import Utils.
 Require Import DataRuntime.
 Require Import cNRAEnv.
 Require Import cNRAEnvEq.
+Require Import cNRAEnvIgnore.
 Require Import NRAEnv.
 Require Import NRAEnvEq.
+Require Import NRAEnvIgnore.
+Require Import NRAEnvSize.
+Require Import NRAEnvRewrite.
 Require Import NRAEnvOptimizer.
 
 Import ListNotations.
@@ -137,6 +147,145 @@ Section NRAEnvUntypedOptimizer.
     reflexivity.
   Qed.
 
+  (** * Lemmas used by the steps below *)
+
+  (* The syntactic tests of the step functions give the side conditions of
+     the laws of NRAEnvRewrite.v, which are about nraenv_core *)
+  Lemma nraenv_ignores_id_fun_core (p:nraenv) :
+    nraenv_ignores_id_fun p = true ->
+    nraenv_core_ignores_id (nraenv_to_nraenv_core p).
+  Proof.
+    intros H.
+    apply nraenv_ignores_id_nraenv_core_eq.
+    apply nraenv_ignores_id_eq; exact H.
+  Qed.
+
+  Lemma nraenv_ignores_env_fun_core (p:nraenv) :
+    nraenv_ignores_env_fun p = true ->
+    nraenv_core_ignores_env (nraenv_to_nraenv_core p).
+  Proof.
+    intros H.
+    apply nraenv_ignores_env_nraenv_core_eq.
+    apply nraenv_ignores_env_eq; exact H.
+  Qed.
+
+  Lemma nraenv_equiv_decb_eq (p1 p2:nraenv) :
+    equiv_decb p1 p2 = true -> p1 = p2.
+  Proof.
+    unfold equiv_decb.
+    destruct (equiv_dec p1 p2) as [e|e]; [ intros _; exact e | discriminate ].
+  Qed.
+
+  (* Applying an operator that ignores ID to a constant changes nothing,
+     since a constant never fails. Without types the same is false for an
+     arbitrary argument, which can fail where the operator does not. *)
+  Lemma app_over_const_ignoreid (q:nraenv_core) (d:data) :
+    nraenv_core_ignores_id q ->
+    nraenv_core_eq (cNRAEnvApp q (cNRAEnvConst d)) q.
+  Proof.
+    intros Hq h c dn_c env dn_env x dn_x; simpl.
+    apply (nraenv_core_ignores_id_swap q Hq).
+  Qed.
+
+  (** * The template rewrites of the typed optimizer, without types *)
+
+  Lemma tnull_binop_share_fun_untyped_correctness (p:nraenv) :
+    nraenv_eq p (tnull_binop_share_fun p).
+  Proof.
+    unfold tnull_binop_share_fun.
+    repeat (match goal with
+            | [ |- context [match ?q with _ => _ end] ] => is_var q; destruct q
+            end; try reflexivity).
+    match goal with
+    | [ |- context [if ?c then _ else _] ] => destruct c eqn:Hc; [ | reflexivity ]
+    end.
+    repeat match type of Hc with
+           | (_ && _)%bool = true =>
+             apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+           end.
+    repeat match goal with
+           | H : equiv_decb _ _ = true |- _ =>
+             apply nraenv_equiv_decb_eq in H; subst
+           end.
+    apply nraenv_eq_nraenv_core_eq.
+    apply null_binop_share; apply nraenv_ignores_id_fun_core; assumption.
+  Qed.
+
+  Lemma tbool3_share_fun_untyped_correctness (p:nraenv) :
+    nraenv_eq p (tbool3_share_fun p).
+  Proof.
+    unfold tbool3_share_fun.
+    repeat (match goal with
+            | [ |- context [match ?q with _ => _ end] ] => is_var q; destruct q
+            end; try reflexivity).
+    all: match goal with
+         | [ |- context [if ?c then _ else _] ] => destruct c eqn:Hc; [ | reflexivity ]
+         end.
+    all: repeat match type of Hc with
+                | (_ && _)%bool = true =>
+                  apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+                end.
+    all: repeat match goal with
+                | H : equiv_decb _ _ = true |- _ =>
+                  apply nraenv_equiv_decb_eq in H; subst
+                end.
+    all: apply nraenv_eq_nraenv_core_eq; apply bool3_share;
+      first [ apply nraenv_ignores_id_fun_core; assumption
+            | apply nraenv_ignores_env_fun_core; assumption ].
+  Qed.
+
+  Lemma tbool3_dead_right_fun_untyped_correctness (p:nraenv) :
+    nraenv_eq p (tbool3_dead_right_fun p).
+  Proof.
+    unfold tbool3_dead_right_fun.
+    repeat (match goal with
+            | [ |- context [match ?q with _ => _ end] ] => is_var q; destruct q
+            end; try reflexivity).
+    all: match goal with
+         | [ |- context [if ?c then _ else _] ] => destruct c eqn:Hc; [ | reflexivity ]
+         end.
+    all: repeat match type of Hc with
+                | (_ && _)%bool = true =>
+                  apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+                end.
+    all: repeat match goal with
+                | H : equiv_decb _ _ = true |- _ =>
+                  apply nraenv_equiv_decb_eq in H; subst
+                end.
+    all: apply nraenv_eq_nraenv_core_eq; apply bool3_dead_right;
+      apply nraenv_ignores_id_fun_core; assumption.
+  Qed.
+
+  Lemma teither_app_over_either_const_fun_untyped_correctness (p:nraenv) :
+    nraenv_eq p (teither_app_over_either_const_fun p).
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    destruct p2; try reflexivity.
+    destruct p2_1; try reflexivity.
+    destruct p2_1_1; try reflexivity.
+    destruct p2_1_2; try reflexivity.
+    destruct d; try reflexivity; simpl.
+    - destruct (nraenv_ignores_id_fun p1_1 && Nat.ltb (nraenv_size p1_1) 3)%bool eqn:H;
+        [ | reflexivity ].
+      apply andb_prop in H; destruct H as [H _].
+      apply nraenv_ignores_id_fun_core in H.
+      apply nraenv_eq_nraenv_core_eq; simpl.
+      rewrite either_app_over_either_id_app.
+      rewrite either_app_over_dleft.
+      rewrite (app_over_const_ignoreid _ _ H).
+      reflexivity.
+    - destruct (nraenv_ignores_id_fun p1_2 && Nat.ltb (nraenv_size p1_2) 3)%bool eqn:H;
+        [ | reflexivity ].
+      apply andb_prop in H; destruct H as [H _].
+      apply nraenv_ignores_id_fun_core in H.
+      apply nraenv_eq_nraenv_core_eq; simpl.
+      rewrite either_app_over_either_id_app.
+      rewrite either_app_over_dright.
+      rewrite (app_over_const_ignoreid _ _ H).
+      reflexivity.
+  Qed.
+
   (** * The phase *)
 
   Definition groupby_sort_keys_step
@@ -149,11 +298,60 @@ Section NRAEnvUntypedOptimizer.
   Definition groupby_sort_keys_step_correct
     := mkOptimizerStepModel groupby_sort_keys_step groupby_sort_keys_fun_correctness.
 
+  Definition untyped_tbool3_share_step
+    := mkOptimizerStep
+         "untyped share/bool3" (* name *)
+         "Evaluates the operands of SQL's three-valued AND/OR once, in the environment" (* description *)
+         "tbool3_share_fun" (* lemma name *)
+         tbool3_share_fun (* lemma *).
+
+  Definition untyped_tbool3_share_step_correct
+    := mkOptimizerStepModel untyped_tbool3_share_step tbool3_share_fun_untyped_correctness.
+
+  Definition untyped_tnull_binop_share_step
+    := mkOptimizerStep
+         "untyped share/null-binop" (* name *)
+         "Evaluates the operands of a nullable binary operation once" (* description *)
+         "tnull_binop_share_fun" (* lemma name *)
+         tnull_binop_share_fun (* lemma *).
+
+  Definition untyped_tnull_binop_share_step_correct
+    := mkOptimizerStepModel untyped_tnull_binop_share_step tnull_binop_share_fun_untyped_correctness.
+
+  Definition untyped_tbool3_dead_right_step
+    := mkOptimizerStep
+         "untyped bool3 dead right" (* name *)
+         "Replace the dead Right branch of the SQL AND/OR template by false" (* description *)
+         "tbool3_dead_right_fun" (* lemma name *)
+         tbool3_dead_right_fun (* lemma *).
+
+  Definition untyped_tbool3_dead_right_step_correct
+    := mkOptimizerStepModel untyped_tbool3_dead_right_step tbool3_dead_right_fun_untyped_correctness.
+
+  Definition untyped_teither_app_over_either_const_step
+    := mkOptimizerStep
+         "untyped either/either const" (* name *)
+         "Push an Either through an Either whose other branch is a constant Left/Right" (* description *)
+         "teither_app_over_either_const_fun" (* lemma name *)
+         teither_app_over_either_const_fun (* lemma *).
+
+  Definition untyped_teither_app_over_either_const_step_correct
+    := mkOptimizerStepModel untyped_teither_app_over_either_const_step
+                            teither_app_over_either_const_fun_untyped_correctness.
+
   Definition nraenv_untyped_optim_list : list (@OptimizerStep nraenv)
-    := [ groupby_sort_keys_step ].
+    := [ untyped_tbool3_share_step
+        ; untyped_tnull_binop_share_step
+        ; untyped_tbool3_dead_right_step
+        ; untyped_teither_app_over_either_const_step
+        ; groupby_sort_keys_step ].
 
   Definition nraenv_untyped_optim_model_list : list (OptimizerStepModel nraenv_eq)
-    := [ groupby_sort_keys_step_correct ].
+    := [ untyped_tbool3_share_step_correct
+        ; untyped_tnull_binop_share_step_correct
+        ; untyped_tbool3_dead_right_step_correct
+        ; untyped_teither_app_over_either_const_step_correct
+        ; groupby_sort_keys_step_correct ].
 
   Definition nraenv_untyped_optim_model_list_complete
     : optim_model_list_complete nraenv_untyped_optim_list nraenv_untyped_optim_model_list.
@@ -174,11 +372,33 @@ Section NRAEnvUntypedOptimizer.
   Qed.
 
   (* The number of a phase is the number of times its steps are applied to the
-     whole plan. The default is one pass: [nraenv_map_deep] applies the step to
-     every operator, and sorting keys creates no new GroupBy. *)
+     whole plan ([nraenv_map_deep] applies them to every operator, the
+     arguments first).
+
+     The share steps come first, as in the typed optimizer: they no longer
+     match once [tbool3_dead_right_fun] has replaced the dead branch.
+
+     No step can grow a plan at each pass, which matters since there is no cost
+     test. A share step removes copies of the operands of a template and its
+     output does not contain the template it matches ([tbool3_share_fun] puts
+     [Env.s1#] and [Env.s2#] in the template it keeps, and refuses to match
+     such operands). [tbool3_dead_right_fun] replaces [Right ID] by a constant
+     and then no longer matches. [teither_app_over_either_const_fun] only
+     copies a branch of size less than 3, which makes the plan strictly
+     smaller. Sorting keys is idempotent.
+
+     In both phases one pass rewrites most plans, since a rewrite of an argument
+     keeps the operands of an enclosing template equal. A few more passes catch
+     the redexes that a rewrite creates at the same operator. *)
   Definition default_nraenv_untyped_optim_phases : optim_phases_config :=
-    ("[nraenv] untyped"%string,
-     [optim_step_name groupby_sort_keys_step], 1) :: nil.
+    ("[nraenv] untyped share"%string,
+     [optim_step_name untyped_tbool3_share_step
+      ; optim_step_name untyped_tnull_binop_share_step], 5)
+      :: ("[nraenv] untyped"%string,
+          [optim_step_name untyped_tbool3_dead_right_step
+           ; optim_step_name untyped_teither_app_over_either_const_step
+           ; optim_step_name groupby_sort_keys_step], 5)
+      :: nil.
 
   Definition run_nraenv_untyped_phase
              {logger:optimizer_logger string nraenv}
@@ -244,6 +464,113 @@ Section NRAEnvUntypedOptimizer.
                  (NRAEnvGroupBy "g" ["b"; "a"]%string NRAEnvID))
     = NRAEnvMap NRAEnvID
                 (NRAEnvGroupBy "g" ["a"; "b"]%string NRAEnvID).
+  Proof.
+    vm_compute.
+    reflexivity.
+  Qed.
+
+  (** * Examples *)
+
+  Local Definition untyped_optim (p:nraenv) : nraenv :=
+    @nraenv_untyped_optim_top_default (silent_optimizer_logger string nraenv) p.
+
+  (* A field of a constant: it ignores ID and is not a field of Env *)
+  Local Definition ex_read (t a:string) : nraenv :=
+    NRAEnvUnop (OpDot a) (NRAEnvGetConstant t).
+
+  (* The template of a nullable binary operation evaluates its operands once *)
+  Example untyped_tnull_binop_share_ex :
+    let n1 := ex_read "t" "a" in
+    let n2 := ex_read "u" "b" in
+    let b := OpNatBinary NatPlus in
+    untyped_optim
+      (null_app
+         (null_app
+            (null_app
+               (NRAEnvUnop OpLeft (NRAEnvBinop b NRAEnvID (null_app NRAEnvID n2)))
+               n1)
+            n2)
+         n1)
+    = tnull_binop_share_target b n1 n2.
+  Proof.
+    vm_compute.
+    reflexivity.
+  Qed.
+
+  (* The template of SQL's AND: the share phase moves the operands to the
+     environment, then the second phase removes the dead branch *)
+  Example untyped_tbool3_share_ex :
+    let n1 := ex_read "t" "a" in
+    let n2 := ex_read "u" "b" in
+    let s1 := NRAEnvUnop (OpDot "s1#") NRAEnvEnv in
+    let s2 := NRAEnvUnop (OpDot "s2#") NRAEnvEnv in
+    untyped_optim
+      (nraenv_bool3_template OpAnd NRAEnvID NRAEnvID NRAEnvID
+                             NRAEnvID NRAEnvID NRAEnvID NRAEnvID n1 n2)
+    = NRAEnvAppEnv
+        (nraenv_bool3_template_dead OpAnd NRAEnvID NRAEnvID NRAEnvID
+                                    NRAEnvID NRAEnvID NRAEnvID NRAEnvID s1 s2
+                                    (NRAEnvConst (dbool false)))
+        (NRAEnvBinop OpRecConcat
+                     (NRAEnvUnop (OpRec "s1#") n1)
+                     (NRAEnvUnop (OpRec "s2#") n2)).
+  Proof.
+    vm_compute.
+    reflexivity.
+  Qed.
+
+  (* Operands that are already fields of Env are not shared again, and only the
+     dead branch is removed *)
+  Example untyped_tbool3_dead_right_ex :
+    let s1 := NRAEnvUnop (OpDot "s1#") NRAEnvEnv in
+    let s2 := NRAEnvUnop (OpDot "s2#") NRAEnvEnv in
+    untyped_optim
+      (nraenv_bool3_template OpOr NRAEnvID NRAEnvID NRAEnvID
+                             NRAEnvID NRAEnvID NRAEnvID NRAEnvID s1 s2)
+    = nraenv_bool3_template_dead OpOr NRAEnvID NRAEnvID NRAEnvID
+                                 NRAEnvID NRAEnvID NRAEnvID NRAEnvID s1 s2
+                                 (NRAEnvConst (dbool false)).
+  Proof.
+    vm_compute.
+    reflexivity.
+  Qed.
+
+  Example untyped_teither_app_over_either_const_ex :
+    let a := NRAEnvConst (dbool true) in
+    let b := NRAEnvID in
+    let x := ex_read "t" "a" in
+    untyped_optim
+      (NRAEnvApp
+         (NRAEnvEither a b)
+         (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dleft dunit))) x))
+    = NRAEnvApp (NRAEnvEither (NRAEnvEither a b) a) x.
+  Proof.
+    vm_compute.
+    reflexivity.
+  Qed.
+
+  (* A branch that reads its input is not copied *)
+  Example untyped_teither_app_over_either_const_unchanged_ex :
+    let p :=
+        NRAEnvApp
+          (NRAEnvEither NRAEnvID NRAEnvID)
+          (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dleft dunit)))
+                     (ex_read "t" "a"))
+    in
+    untyped_optim p = p.
+  Proof.
+    vm_compute.
+    reflexivity.
+  Qed.
+
+  (* A plan with no template, whose keys are sorted, is unchanged *)
+  Example untyped_unchanged_ex :
+    let p :=
+        NRAEnvMap
+          (null_app (NRAEnvUnop OpLeft NRAEnvID) (ex_read "t" "a"))
+          (NRAEnvGroupBy "g" ["a"; "b"]%string (NRAEnvGetConstant "u"))
+    in
+    untyped_optim p = p.
   Proof.
     vm_compute.
     reflexivity.
