@@ -80,6 +80,7 @@ function show(v) {
  * the same order, or throw the same error. */
 const REFERENCES = {
   bagLookup: 'bagLookupFilter',
+  contains: 'containsScan',
   distinct: 'distinctScan',
   groupBy: 'groupByScan',
 };
@@ -101,7 +102,7 @@ function identical(x, y, depth) {
 
 /* How deep the runtime builds new values: the box and its array, and for
  * groupBy the records, the boxes of the groups and their arrays. */
-const DEPTH = { bagLookup: 2, distinct: 2, groupBy: 5 };
+const DEPTH = { bagLookup: 2, contains: 0, distinct: 2, groupBy: 5 };
 
 function likeReference(runtime, op, args) {
   if (!has(REFERENCES, op)) return true;
@@ -112,12 +113,13 @@ function likeReference(runtime, op, args) {
       return { error: err.message };
     }
   };
-  const found = outcome(op);
   const reference = outcome(REFERENCES[op]);
-  if (found.error !== undefined || reference.error !== undefined) {
-    return found.error === reference.error;
-  }
-  return identical(found.value, reference.value, DEPTH[op]);
+  const like = (found) => found.error !== undefined || reference.error !== undefined
+    ? found.error === reference.error
+    : identical(found.value, reference.value, DEPTH[op]);
+  /* contains indexes an array on its second call: call each operator enough
+   * times to use what it keeps. */
+  return [1, 2, 3].every(() => like(outcome(op)));
 }
 
 /* Calls the operator of a case on `args`.  `agrees` says whether this is what
@@ -308,7 +310,8 @@ function main(file, showKnown) {
       /* The collections live on from one step to the next. */
       const colls = [decode(c.sequence, false)];
       for (const step of c.steps) {
-        const args = [colls[step.on], ...step.args.slice(1).map((a) => decode(a, false))];
+        const args = step.args.map(
+          (a, i) => i === (step.at || 0) ? colls[step.on] : decode(a, false));
         const diff = run(runtime, step, args, false);
         count(`${step.op} (${c.label || 'sequences'})`, step, () => [diff]);
         if (step.op === 'union') colls.push(diff.result);

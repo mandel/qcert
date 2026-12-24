@@ -362,39 +362,53 @@ let case op =
   in
   obj (call_fields op args expected)
 
-(* Calls of bagLookup on collections that share an array: the union of the longest
-   one appends to its array in place, so that the older ones are then prefixes of
-   the same array.  "on" is the number of the collection a call takes first; a
-   union makes a new one.  All the expected results come from Rocq. *)
-let sequence () =
-  let values = pool lookup_key in
-  let start = up_to 5 (rows values) in
+(* Sequences of calls on collections that share an array: the union of the
+   longest one appends to its array in place, so that the older ones are then
+   prefixes of the same array.  "on" is the number of the collection a call takes
+   as argument "at" (0 by default); a union makes a new one.  All the expected
+   results come from Rocq. *)
+let shared start =
   let colls = ref [ start ] in
   let steps = ref [] in
-  let call on op args =
-    let args = Coq_ejarray (List.nth !colls on) :: args in
+  let call ?(before = []) on op after =
+    let args = before @ (Coq_ejarray (List.nth !colls on) :: after) in
     let expected = eval op args in
-    steps := obj (("on", string_of_int on) :: call_fields op args expected) :: !steps;
+    let at = if before = [] then [] else [ ("at", string_of_int (List.length before)) ] in
+    steps :=
+      obj (("on", string_of_int on) :: at @ call_fields op args expected) :: !steps;
     expected
   in
-  let lookups () =
-    for _ = 0 to int 3 do
-      let on = int (List.length !colls) in
-      ignore (call on EJsonRuntimeBagLookup [ field (); values () ])
-    done
-  in
-  let union on =
-    match call on EJsonRuntimeUnion [ Coq_ejarray (up_to 3 (rows values)) ] with
+  let union on added =
+    match call on EJsonRuntimeUnion [ Coq_ejarray added ] with
     | Some (Coq_ejarray l) -> colls := !colls @ [ l ]
     | _ -> failwith "union is defined on collections"
   in
+  let line label =
+    obj (label
+         @ [ ("sequence", json (Coq_ejarray start));
+             ("steps", "[" ^ String.concat "," (List.rev !steps) ^ "]") ])
+  in
+  let any () = int (List.length !colls) in
+  (call, union, any, line)
+
+(* bagLookup on such collections. *)
+let sequence () =
+  let values = pool lookup_key in
+  let start = up_to 5 (rows values) in
+  let call, union, any, line = shared start in
+  let lookups () =
+    for _ = 0 to int 3 do
+      let on = any () in
+      ignore (call on EJsonRuntimeBagLookup [ field (); values () ])
+    done
+  in
+  let union on = union on (up_to 3 (rows values)) in
   lookups ();
   union 0;
   lookups ();
   union (int 2); (* in place on collection 1, a copy on collection 0 *)
   lookups ();
-  obj [ ("sequence", json (Coq_ejarray start));
-        ("steps", "[" ^ String.concat "," (List.rev !steps) ^ "]") ]
+  line []
 
 (* distinct and groupBy avoid comparing all pairs when every value has a key:
    bags of a few hundred elements with many duplicates, where some have none. *)
@@ -488,6 +502,38 @@ let large_group_by () =
   [ Coq_ejstring (pick [ "g"; "a"; "c" ]); strings (subset [ "a"; "b"; "k" ]);
     Coq_ejarray (repeat (100 + int 300) row) ]
 
+(* contains indexes an array the second time it is tested: sequences of tests,
+   some of values that only the longer collections have, on arrays that grow.
+   One time in three, a union appends values without a key. *)
+let contains_sequence () =
+  let g = large_elements () in
+  let early = few (2 + int 20) g and late = few (1 + int 10) g in
+  let call, union, any, line = shared (repeat (int 40) early) in
+  let value () =
+    match int 10 with
+    | 0 -> g ()
+    | 1 -> unkeyed ()
+    | 2 | 3 | 4 -> late ()
+    | _ -> early ()
+  in
+  let tests () =
+    for _ = 0 to 3 + int 6 do
+      let on = any () in
+      ignore (call ~before:[ value () ] on EJsonRuntimeContains [])
+    done
+  in
+  let added () =
+    let l = repeat (1 + int 8) (fun () -> if chance 50 then late () else early ()) in
+    if chance 10 then unkeyed () :: l else l
+  in
+  tests ();
+  for _ = 1 to 3 do
+    union (any ()) (added ());
+    tests ();
+    ignore (call (any ()) EJsonRuntimeDistinct [])
+  done;
+  line [ ("label", quote "shared arrays") ]
+
 let large_cases = 100
 
 let large_case op args =
@@ -510,4 +556,5 @@ let () =
   done;
   for _ = 1 to large_cases do
     print_endline (large_case EJsonRuntimeGroupBy (large_group_by ()))
-  done
+  done;
+  for _ = 1 to cases_per_operator do print_endline (contains_sequence ()) done

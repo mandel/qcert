@@ -26,12 +26,17 @@ node _build/default/runtimes/javascript/test/check.js \
   _build/default/runtimes/javascript/test/cases.jsonl --all
 ```
 
-`bagLookup` keeps an index of the arrays it has searched, which one call on a
-fresh array does not exercise.  The last cases are therefore sequences of calls
-(`sequence` in `gen.ml`): lookups of several fields and values in collections
-that share an array, which `union` extends in place between lookups, so that
-the older collections become prefixes of an array that is partly indexed.
-Every expected result comes from the Rocq operator, and each call of
-`bagLookup` is also compared with `bagLookupFilter`, the filter without index.
+`bagLookup` and `contains` keep an index of the arrays they have searched, which
+one call on a fresh array does not exercise.  Some cases are therefore sequences
+of calls (`sequence` and `contains_sequence` in `gen.ml`): lookups, or tests of
+membership, in collections that share an array, which `union` extends in place
+between calls, so that the older collections become prefixes of an array that is
+partly indexed.  Every expected result comes from the Rocq operator.
+
+`distinct` and `groupBy` use a table of keys instead of comparing all pairs; the
+cases labelled `large` give them bags of a few hundred elements with many
+duplicates.  The runtime keeps the version without table or index of these four
+operators (`bagLookupFilter`, `containsScan`, `distinctScan`, `groupByScan`), and
+`check.js` also requires the same result from both, in the same order.
 
 The operators on periods are not covered.
