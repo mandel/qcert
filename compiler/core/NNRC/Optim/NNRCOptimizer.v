@@ -28,6 +28,7 @@ Require Import Utils.
 Require Import DataSystem.
 Require Import cNNRCSystem.
 Require Import NNRCSystem.
+Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
@@ -1145,6 +1146,251 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* if on a tree of if/either/let: the test is pushed to the leaves of the
+     tree, where a constant leaf picks its branch.
+
+     if (either x (l -> b) (r -> false)) then a else {}
+     is either x (l -> if b then a else {}) (r -> {}).
+
+     No variable bound in the tree may be free in a branch, and a branch is
+     copied only if it is small. *)
+  Definition tif_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCIf t a b =>
+      if nnrc_if_tree_root t
+         && (Nat.leb (fst (nnrc_if_tree_leaves t)) 1 || nnrc_if_tree_small a)
+         && (Nat.leb (snd (nnrc_if_tree_leaves t)) 1 || nnrc_if_tree_small b)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)
+                              then true else false)
+                    (nnrc_if_tree_binders t))
+      then nnrc_if_tree_push t a b
+      else e
+    | _ => e
+    end.
+
+  Lemma tif_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tif_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_if_tree_push_arrow.
+    apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tif_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tif_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_if_tree_push_eq.
+    apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tif_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/tree" (* name *)
+         "Push a test to the leaves of the if, either and let expressions that compute its condition" (* description *)
+         "tif_tree_fun" (* lemma name *)
+         tif_tree_fun (* lemma *).
+
+  Definition tif_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tif_tree_step tif_tree_fun_correctness.
+
+  (* let of a record that is only read field by field: one let per field.
+
+     let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
+     let x1 = v1 in … let xn = vn in body[x.fi := xi],
+     where x1 … xn are new names derived from x. *)
+  Definition tlet_rec_fields_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCLet x t body =>
+      match nnrc_rec_tree_fields t with
+      | Some fields =>
+        if NoDup_dec (map fst fields)
+        then
+          let avoid := x :: nnrc_free_vars body ++ nnrc_bound_vars body
+                         ++ nnrc_free_vars t ++ nnrc_bound_vars t in
+          let names := let_rec_fields_names x avoid (map fst fields) in
+          match nnrc_dots_to_vars x names body with
+          | Some body' =>
+            let_rec_fields_lets (combine (map snd names) (map snd fields)) body'
+          | None => e
+          end
+        else e
+      | None => e
+      end
+    | _ => e
+    end.
+
+  Lemma tlet_rec_fields_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tlet_rec_fields_fun e).
+  Proof.
+    destruct e as [ | | | | |x t body| | | | ]; try reflexivity; simpl.
+    destruct (nnrc_rec_tree_fields t) as [fields| ] eqn:Ht; try reflexivity.
+    destruct (NoDup_dec (map fst fields)) as [ND| ]; try reflexivity.
+    match goal with
+    | |- context [let_rec_fields_names x ?a ?f] =>
+      destruct (let_rec_fields_names_spec x a f) as [vs [E [L [NDvs F]]]]; rewrite E
+    end.
+    rewrite length_map in L.
+    match goal with
+    | |- context [nnrc_dots_to_vars x ?n body] =>
+      destruct (nnrc_dots_to_vars x n body) as [body'| ] eqn:Hdots; try reflexivity
+    end.
+    rewrite let_rec_fields_codomain_combine by (rewrite length_map; trivial).
+    eapply tlet_rec_fields_split; eauto.
+    intros v [<-|inv]; simpl; auto.
+    right; rewrite !in_app_iff in *; tauto.
+  Qed.
+
+  Lemma tlet_rec_fields_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tlet_rec_fields_fun e).
+  Proof.
+    destruct e as [ | | | | |x t body| | | | ]; try reflexivity; simpl.
+    destruct (nnrc_rec_tree_fields t) as [fields| ] eqn:Ht; try reflexivity.
+    destruct (NoDup_dec (map fst fields)) as [ND| ]; try reflexivity.
+    match goal with
+    | |- context [let_rec_fields_names x ?a ?f] =>
+      destruct (let_rec_fields_names_spec x a f) as [vs [E [L [NDvs F]]]]; rewrite E
+    end.
+    rewrite length_map in L.
+    match goal with
+    | |- context [nnrc_dots_to_vars x ?n body] =>
+      destruct (nnrc_dots_to_vars x n body) as [body'| ] eqn:Hdots; try reflexivity
+    end.
+    rewrite let_rec_fields_codomain_combine by (rewrite length_map; trivial).
+    eapply let_rec_fields_split; eauto.
+    intros v [<-|inv]; simpl; auto.
+    right; rewrite !in_app_iff in *; tauto.
+  Qed.
+
+  Definition tlet_rec_fields_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let/rec fields" (* name *)
+         "Replace a let-bound record that is only read field by field by one let per field" (* description *)
+         "tlet_rec_fields_fun" (* lemma name *)
+         tlet_rec_fields_fun (* lemma *).
+
+  Definition tlet_rec_fields_step_correct {model:basic_model}
+    := mkOptimizerStepModel tlet_rec_fields_step tlet_rec_fields_fun_correctness.
+
+  (* either on a tree of if, either and let with left or right values at the
+     leaves: the either is pushed to the leaves, where it is decided. *)
+  Definition teither_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither t yl e1 yr e2 =>
+      if either_tree_guard t yl e1 yr e2
+      then either_tree_push t yl e1 yr e2
+      else e
+    | _ => e
+    end.
+
+  Lemma teither_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (either_tree_guard e1 v e2 v0 e3) eqn:Hguard; try reflexivity.
+    apply either_tree_guard_captures in Hguard.
+    destruct Hguard.
+    apply teither_tree_push_arrow; assumption.
+  Qed.
+
+  Lemma teither_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (either_tree_guard e1 v e2 v0 e3) eqn:Hguard; try reflexivity.
+    apply either_tree_guard_captures in Hguard.
+    destruct Hguard.
+    apply nnrc_either_tree_push_eq; assumption.
+  Qed.
+
+  Definition teither_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/tree" (* name *)
+         "Push an either on a tree of if, either and let with left or right values at its leaves to those leaves, where the branch is known" (* description *)
+         "teither_tree_fun" (* lemma name *)
+         teither_tree_fun (* lemma *).
+
+  Definition teither_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_tree_step teither_tree_fun_correctness.
+
+  (* for on a flattened for whose body is a tree of if/either/let with
+     singleton or empty leaves: the outer loop is pushed to the leaves. A
+     leaf may be a flattened loop over such a tree, which the loop enters.
+
+     for x in flatten (for y in t do if c then {r} else {}) do e3
+     is flatten (for y in t do if c then {let x = r in e3} else {}).
+
+     Neither y nor a variable bound in the tree may be free in e3 (other
+     than x), and e3 is copied only if it is small. *)
+  Definition tfor_flatten_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3 =>
+      if nnrc_for_tree_bags b
+         && (Nat.leb (nnrc_for_tree_leaves b) 1 || nnrc_for_tree_small e3)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))
+                              then true else false)
+                    (y :: nnrc_for_tree_binders b))
+      then NNRCUnop OpFlatten (NNRCFor y e1 (nnrc_for_tree_push b x e3))
+      else e
+    | _ => e
+    end.
+
+  Lemma tfor_flatten_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_flatten_tree_fun e).
+  Proof.
+    destruct e as [ | | | | | |v e2 e3 | | | ]; try reflexivity.
+    destruct e2 as [ | | | |u e2 | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e2 as [ | | | | | |y e1 b | | | ]; try reflexivity.
+    unfold tfor_flatten_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_for_tree_push_arrow.
+    apply nnrc_for_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tfor_flatten_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tfor_flatten_tree_fun e).
+  Proof.
+    destruct e as [ | | | | | |v e2 e3 | | | ]; try reflexivity.
+    destruct e2 as [ | | | |u e2 | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e2 as [ | | | | | |y e1 b | | | ]; try reflexivity.
+    unfold tfor_flatten_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_for_tree_push_eq.
+    apply nnrc_for_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tfor_flatten_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/flatten tree" (* name *)
+         "Push a loop over a flattened loop to the leaves of the body of the inner loop" (* description *)
+         "tfor_flatten_tree_fun" (* lemma name *)
+         tfor_flatten_tree_fun (* lemma *).
+
+  Definition tfor_flatten_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_flatten_tree_step tfor_flatten_tree_fun_correctness.
+
   (* a flattened loop over a flattened loop: the outer loop moves into the body
      of the inner one, so that the inner collection (a product, for a join) is
      never built.
@@ -1248,6 +1494,10 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tif_tree_step
+          ; tlet_rec_fields_step
+          ; teither_tree_step
+          ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
         ].
 
@@ -1283,6 +1533,10 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tif_tree_step_correct
+          ; tlet_rec_fields_step_correct
+          ; teither_tree_step_correct
+          ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
         ].
 
@@ -1358,6 +1612,10 @@ Section NNRCOptimizer.
         ; optim_step_name tproject_over_concat_l_step
         ; optim_step_name tproject_over_project_step
         ; optim_step_name tproject_over_either_step
+        ; optim_step_name tif_tree_step
+        ; optim_step_name tlet_rec_fields_step
+        ; optim_step_name teither_tree_step
+        ; optim_step_name tfor_flatten_tree_step
         ; optim_step_name tflatten_for_flatten_step
       ].
     
