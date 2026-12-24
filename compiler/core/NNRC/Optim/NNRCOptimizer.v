@@ -1164,6 +1164,23 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma tif_and_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tif_and_fun e).
+  Proof.
+    tprove_correctness e.
+    apply tnnrc_if_and_arrow.
+  Qed.
+
+  Definition tif_and_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/and" (* name *)
+         "Turn a conjunction which is only tested into two nested tests when the else branch is small" (* description *)
+         "tif_and_fun" (* lemma name *)
+         tif_and_fun (* lemma *).
+
+  Definition tif_and_step_correct {model:basic_model}
+    := mkOptimizerStepModel tif_and_step tif_and_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1197,6 +1214,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tif_and_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1231,6 +1249,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tif_and_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
