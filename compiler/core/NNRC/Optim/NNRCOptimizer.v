@@ -1145,6 +1145,25 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** if/and: a conjunction that is only tested becomes two nested tests.
+      The else branch is copied, so it has to be small. A test on its own
+      can then be moved, which a conjunction of tests cannot. *)
+  Definition nnrc_is_small {fruntime:foreign_runtime} (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _ | NNRCConst _ => true
+    | NNRCUnop _ (NNRCVar _) | NNRCUnop _ (NNRCConst _) => true
+    | _ => false
+    end.
+
+  Definition tif_and_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCIf (NNRCBinop OpAnd e1 e2) e3 e4 =>
+      if nnrc_is_small e4
+      then NNRCIf e1 (NNRCIf e2 e3 e4) e4
+      else e
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
