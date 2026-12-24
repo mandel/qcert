@@ -84,8 +84,14 @@ let rec json = function
 
 (** Random values.  Small domains, so that equal values are frequent. *)
 
-let st = Random.State.make [| 2024 |]
-let int n = Random.State.int st n
+(* Our own generator, since the one of Random changed with OCaml 5 and the
+   cases must not depend on the compiler.  A linear congruential generator
+   modulo 2^48 (the constants of drand48), whose high bits are used. *)
+let state = ref 2024
+let int n =
+  state := ((0x5DEECE66D * !state) + 0xB) land ((1 lsl 48) - 1);
+  (!state lsr 16) mod n
+
 let chance percent = int 100 < percent
 let pick l = List.nth l (int (List.length l))
 let up_to n g = List.init (int (n + 1)) (fun _ -> g ())
