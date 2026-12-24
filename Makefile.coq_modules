@@ -180,6 +180,7 @@ MODULES = \
 	NRAEnv/Optim/NRAEnvRewriteContext \
 	NRAEnv/Optim/TNRAEnvRewrite \
 	NRAEnv/Optim/NRAEnvOptimizer \
+	NRAEnv/Optim/NRAEnvUntypedOptimizer \
 	NRAEnv/NRAEnvOptim \
 	cNNRC/Lang/cNNRC \
 	cNNRC/Lang/cNNRCVars \
