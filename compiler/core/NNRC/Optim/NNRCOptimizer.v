@@ -1391,6 +1391,76 @@ Section NNRCOptimizer.
   Definition tfor_flatten_tree_step_correct {model:basic_model}
     := mkOptimizerStepModel tfor_flatten_tree_step tfor_flatten_tree_fun_correctness.
 
+  (* a flattened loop over a flattened loop: the outer loop moves into the body
+     of the inner one, so that the inner collection (a product, for a join) is
+     never built.
+
+     flatten { e3 | x in flatten { b | y in e1 } }
+     is flatten { push b x e3 | y in e1 }.
+
+     Neither y nor a variable bound in the tree of b may be free in e3 (other
+     than as x), and e3 is copied only if it is small. *)
+  Definition tflatten_for_flatten_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCUnop OpFlatten (NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3) =>
+      if (Nat.leb (flatten_for_leaves b) 1 || flatten_for_small e3)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))
+                              then true else false)
+                    (y :: flatten_for_binders b))
+      then NNRCUnop OpFlatten (NNRCFor y e1 (flatten_for_push b x e3))
+      else e
+    | _ => e
+    end.
+
+  Lemma tflatten_for_flatten_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tflatten_for_flatten_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    destruct e1; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e1; try reflexivity.
+    unfold tflatten_for_flatten_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_flatten_for_flatten_arrow.
+    apply flatten_for_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tflatten_for_flatten_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tflatten_for_flatten_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    destruct e1; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e1; try reflexivity.
+    unfold tflatten_for_flatten_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_flatten_for_flatten.
+    apply flatten_for_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tflatten_for_flatten_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for/flatten" (* name *)
+         "Push a flattened loop over a flattened loop into the body of the inner loop" (* description *)
+         "tflatten_for_flatten_fun" (* lemma name *)
+         tflatten_for_flatten_fun (* lemma *).
+
+  Definition tflatten_for_flatten_step_correct {model:basic_model}
+    := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1428,6 +1498,7 @@ Section NNRCOptimizer.
           ; tlet_rec_fields_step
           ; teither_tree_step
           ; tfor_flatten_tree_step
+          ; tflatten_for_flatten_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1466,6 +1537,7 @@ Section NNRCOptimizer.
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
+          ; tflatten_for_flatten_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
@@ -1544,6 +1616,7 @@ Section NNRCOptimizer.
         ; optim_step_name tlet_rec_fields_step
         ; optim_step_name teither_tree_step
         ; optim_step_name tfor_flatten_tree_step
+        ; optim_step_name tflatten_for_flatten_step
       ].
     
     Remark nnrc_default_optim_list_all_valid {fruntime:foreign_runtime}
