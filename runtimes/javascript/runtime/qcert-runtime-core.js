@@ -71,6 +71,10 @@ function equal(v1, v2) {
 function compare(v1, v2) {
   const t1 = typeof v1;
   const t2 = typeof v2;
+  /* Short path for two primitive values of one type, as at the end below */
+  if (t1 === t2 && t1 !== 'object') {
+    return v1 === v2 ? 0 : v1 < v2 ? -1 : +1;
+  }
   if (t1 === 'object' && v1 !== null) {
     if (isBoxColl(v1)) {
 	    v1 = unboxColl(v1).slice(0, collLength(v1));
