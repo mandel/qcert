@@ -1897,6 +1897,121 @@ Section TNNRCRewrite.
       + apply (either_tree_captures_false _ _ _ H2); trivial.
   Qed.
 
+  (** A variable that is not free in [e3], other than [x], can be bound
+      under [x]. *)
+  Lemma nnrc_for_tree_type_under τcenv x e3 τx τ3 v t τenv :
+    ~ In v (remove string_dec x (nnrc_free_vars e3)) ->
+    nnrc_type τcenv ((x,τx)::τenv) e3 τ3 ->
+    nnrc_type τcenv ((x,τx)::(v,t)::τenv) e3 τ3.
+  Proof.
+    intros nin Ht.
+    destruct (string_dec v x) as [e| n].
+    - subst.
+      apply (@nnrc_type_remove_duplicate_env _ τcenv nil x τx nil t τenv e3 τ3); exact Ht.
+    - apply (@nnrc_type_remove_free_env _ τcenv ((x,τx)::nil) v t τenv e3 τ3).
+      + intros inn; apply nin; apply in_in_remove; assumption.
+      + exact Ht.
+  Qed.
+
+  (** Pushing a loop into the tree of a collection keeps the type. *)
+  Lemma nnrc_for_tree_push_type τcenv x e3 τx τ3 b :
+    (forall v, In v (nnrc_for_tree_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    forall τenv,
+      nnrc_type τcenv τenv b (Coll τx) ->
+      nnrc_type τcenv ((x,τx)::τenv) e3 τ3 ->
+      nnrc_type τcenv τenv (nnrc_for_tree_push b x e3) (Coll τ3).
+  Proof.
+    pose proof (nnrc_for_tree_type_under τcenv x e3 τx τ3) as Hadd.
+    unfold nnrc_type in *.
+    pose (P := fun b : nnrc =>
+                 (forall v, In v (nnrc_for_tree_binders b) ->
+                            ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+                 forall τenv,
+                   nnrc_core_type τcenv τenv (nnrc_to_nnrc_base b) (Coll τx) ->
+                   nnrc_core_type τcenv ((x,τx)::τenv) (nnrc_to_nnrc_base e3) τ3 ->
+                   nnrc_core_type τcenv τenv
+                                  (nnrc_to_nnrc_base (nnrc_for_tree_push b x e3)) (Coll τ3)).
+    (* the property of [b], and of its body when [b] is a loop *)
+    assert (H: P b /\ match b with NNRCFor _ _ b' => P b' | _ => True end);
+      [ | exact (proj1 H) ].
+    induction b; (split; [ | try exact I ]);
+      repeat match goal with H : _ /\ _ |- _ => destruct H end;
+      try assumption; unfold P; intros Hfresh τenv Hb He3;
+      try (simpl in *; econstructor; eassumption).
+    - (* const *)
+      destruct d; try (simpl in *; econstructor; eassumption).
+      destruct l; try (simpl in *; econstructor; eassumption).
+      simpl in *.
+      nnrc_inverter.
+      repeat (econstructor; simpl).
+    - (* unop *)
+      destruct u; try (simpl in *; econstructor; eassumption).
+      + (* bag *)
+        simpl in *.
+        nnrc_inverter.
+        repeat (econstructor; eauto).
+      + (* flattened loop *)
+        destruct b; try (simpl in *; econstructor; eassumption).
+        simpl in *.
+        nnrc_inverter.
+        fold nnrc_to_nnrc_base in *.
+        econstructor.
+        * econstructor.
+        * econstructor; [eassumption| ].
+          apply H0.
+          -- intros; apply Hfresh; right; trivial.
+          -- assumption.
+          -- apply Hadd; [apply Hfresh; left; trivial| assumption].
+    - (* let *)
+      simpl in *; inversion Hb; subst.
+      econstructor; [eassumption| ].
+      apply H.
+      + intros; apply Hfresh; auto.
+      + assumption.
+      + apply Hadd; [apply Hfresh; auto| assumption].
+    - (* if *)
+      simpl in *; inversion Hb; subst.
+      constructor; [assumption| | ].
+      + apply H1; [intros; apply Hfresh; apply in_or_app; auto| assumption| assumption].
+      + apply H; [intros; apply Hfresh; apply in_or_app; auto| assumption| assumption].
+    - (* either *)
+      simpl in *; inversion Hb; subst.
+      econstructor; [eassumption| | ].
+      + apply H1.
+        * intros; apply Hfresh; right; right; apply in_or_app; auto.
+        * assumption.
+        * apply Hadd; [apply Hfresh; auto| assumption].
+      + apply H.
+        * intros; apply Hfresh; right; right; apply in_or_app; auto.
+        * assumption.
+        * apply Hadd; [apply Hfresh; right; auto| assumption].
+  Qed.
+
+  (** Typed version of [nnrc_for_tree_push_eq]. *)
+  Lemma tnnrc_for_tree_push_arrow x y e1 b e3 :
+    (forall v, In v (y :: nnrc_for_tree_binders b) ->
+               ~ In v (remove string_dec x (nnrc_free_vars e3))) ->
+    tnnrc_rewrites_to
+      (NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3)
+      (NNRCUnop OpFlatten (NNRCFor y e1 (nnrc_for_tree_push b x e3))).
+  Proof.
+    intros Hfresh.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_for_tree_push_eq; trivial.
+    - intros τcenv τenv τout Ht.
+      unfold nnrc_type in Ht; simpl in Ht.
+      nnrc_inverter.
+      fold nnrc_to_nnrc_base in *.
+      econstructor.
+      + econstructor.
+      + econstructor; [eassumption| ].
+        apply nnrc_for_tree_push_type with (τx:=τ₁).
+        * intros; apply Hfresh; right; trivial.
+        * assumption.
+        * apply (nnrc_for_tree_type_under τcenv x e3 τ₁ τ₂ y); [apply Hfresh; left; trivial| assumption].
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

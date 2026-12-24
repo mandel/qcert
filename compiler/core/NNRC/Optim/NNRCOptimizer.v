@@ -1324,6 +1324,73 @@ Section NNRCOptimizer.
   Definition teither_tree_step_correct {model:basic_model}
     := mkOptimizerStepModel teither_tree_step teither_tree_fun_correctness.
 
+  (* for on a flattened for whose body is a tree of if/either/let with
+     singleton or empty leaves: the outer loop is pushed to the leaves. A
+     leaf may be a flattened loop over such a tree, which the loop enters.
+
+     for x in flatten (for y in t do if c then {r} else {}) do e3
+     is flatten (for y in t do if c then {let x = r in e3} else {}).
+
+     Neither y nor a variable bound in the tree may be free in e3 (other
+     than x), and e3 is copied only if it is small. *)
+  Definition tfor_flatten_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCFor x (NNRCUnop OpFlatten (NNRCFor y e1 b)) e3 =>
+      if nnrc_for_tree_bags b
+         && (Nat.leb (nnrc_for_tree_leaves b) 1 || nnrc_for_tree_small e3)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (remove string_dec x (nnrc_free_vars e3))
+                              then true else false)
+                    (y :: nnrc_for_tree_binders b))
+      then NNRCUnop OpFlatten (NNRCFor y e1 (nnrc_for_tree_push b x e3))
+      else e
+    | _ => e
+    end.
+
+  Lemma tfor_flatten_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_flatten_tree_fun e).
+  Proof.
+    destruct e as [ | | | | | |v e2 e3 | | | ]; try reflexivity.
+    destruct e2 as [ | | | |u e2 | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e2 as [ | | | | | |y e1 b | | | ]; try reflexivity.
+    unfold tfor_flatten_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_for_tree_push_arrow.
+    apply nnrc_for_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tfor_flatten_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tfor_flatten_tree_fun e).
+  Proof.
+    destruct e as [ | | | | | |v e2 e3 | | | ]; try reflexivity.
+    destruct e2 as [ | | | |u e2 | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e2 as [ | | | | | |y e1 b | | | ]; try reflexivity.
+    unfold tfor_flatten_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_for_tree_push_eq.
+    apply nnrc_for_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tfor_flatten_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/flatten tree" (* name *)
+         "Push a loop over a flattened loop to the leaves of the body of the inner loop" (* description *)
+         "tfor_flatten_tree_fun" (* lemma name *)
+         tfor_flatten_tree_fun (* lemma *).
+
+  Definition tfor_flatten_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_flatten_tree_step tfor_flatten_tree_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1360,6 +1427,7 @@ Section NNRCOptimizer.
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
+          ; tfor_flatten_tree_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1397,6 +1465,7 @@ Section NNRCOptimizer.
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
+          ; tfor_flatten_tree_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
@@ -1474,6 +1543,7 @@ Section NNRCOptimizer.
         ; optim_step_name tif_tree_step
         ; optim_step_name tlet_rec_fields_step
         ; optim_step_name teither_tree_step
+        ; optim_step_name tfor_flatten_tree_step
       ].
     
     Remark nnrc_default_optim_list_all_valid {fruntime:foreign_runtime}
