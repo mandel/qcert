@@ -694,6 +694,100 @@ Section NNRCRewrite.
         reflexivity.
   Qed.
 
+  (** ** Loop invariants
+
+      [nnrc_extract_invariant v bound e = Some (e1,e')]: [e1] is the first
+      sub-expression of [e] that contains a loop and uses neither a variable
+      of [bound] nor a variable bound in [e] above it, and [e'] is [e] with
+      the variable [v] at that place. Only one occurrence is taken: two
+      occurrences of an expression can have different types. *)
+
+  Definition vars_disjoint (l1 l2:list var) : bool :=
+    forallb (fun x => if in_dec string_eqdec x l2 then false else true) l1.
+
+  Fixpoint nnrc_has_loop (e:nnrc) : bool :=
+    match e with
+    | NNRCGetConstant _ | NNRCVar _ | NNRCConst _ => false
+    | NNRCBinop _ e1 e2 => nnrc_has_loop e1 || nnrc_has_loop e2
+    | NNRCUnop _ e1 => nnrc_has_loop e1
+    | NNRCLet _ e1 e2 => nnrc_has_loop e1 || nnrc_has_loop e2
+    | NNRCFor _ _ _ => true
+    | NNRCIf e1 e2 e3 => nnrc_has_loop e1 || nnrc_has_loop e2 || nnrc_has_loop e3
+    | NNRCEither e1 _ e2 _ e3 => nnrc_has_loop e1 || nnrc_has_loop e2 || nnrc_has_loop e3
+    | NNRCGroupBy _ _ _ => true
+    end.
+
+  Fixpoint nnrc_extract_invariant (v:var) (bound:list var) (e:nnrc) : option (nnrc*nnrc) :=
+    if nnrc_has_loop e && vars_disjoint (nnrc_free_vars e) bound
+    then Some (e, NNRCVar v)
+    else
+      match e with
+      | NNRCGetConstant _ | NNRCVar _ | NNRCConst _ => None
+      | NNRCBinop b e1 e2 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCBinop b e1' e2)
+        | None =>
+          match nnrc_extract_invariant v bound e2 with
+          | Some (f,e2') => Some (f, NNRCBinop b e1 e2')
+          | None => None
+          end
+        end
+      | NNRCUnop u e1 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCUnop u e1')
+        | None => None
+        end
+      | NNRCLet x e1 e2 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCLet x e1' e2)
+        | None =>
+          match nnrc_extract_invariant v (x::bound) e2 with
+          | Some (f,e2') => Some (f, NNRCLet x e1 e2')
+          | None => None
+          end
+        end
+      | NNRCFor x e1 e2 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCFor x e1' e2)
+        | None =>
+          match nnrc_extract_invariant v (x::bound) e2 with
+          | Some (f,e2') => Some (f, NNRCFor x e1 e2')
+          | None => None
+          end
+        end
+      | NNRCIf e1 e2 e3 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCIf e1' e2 e3)
+        | None =>
+          match nnrc_extract_invariant v bound e2 with
+          | Some (f,e2') => Some (f, NNRCIf e1 e2' e3)
+          | None =>
+            match nnrc_extract_invariant v bound e3 with
+            | Some (f,e3') => Some (f, NNRCIf e1 e2 e3')
+            | None => None
+            end
+          end
+        end
+      | NNRCEither e1 xl e2 xr e3 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCEither e1' xl e2 xr e3)
+        | None =>
+          match nnrc_extract_invariant v (xl::bound) e2 with
+          | Some (f,e2') => Some (f, NNRCEither e1 xl e2' xr e3)
+          | None =>
+            match nnrc_extract_invariant v (xr::bound) e3 with
+            | Some (f,e3') => Some (f, NNRCEither e1 xl e2 xr e3')
+            | None => None
+            end
+          end
+        end
+      | NNRCGroupBy g sl e1 =>
+        match nnrc_extract_invariant v bound e1 with
+        | Some (f,e1') => Some (f, NNRCGroupBy g sl e1')
+        | None => None
+        end
+      end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

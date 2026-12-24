@@ -1145,6 +1145,23 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (** for invariant: a sub-expression of the body of a loop that contains a
+      loop and does not depend on the iteration is computed once, before
+      the loop. The second case lets the new let out of a flatten, so that
+      it does not come between the flatten and the loop. *)
+  Definition tfor_invariant_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCFor x e1 e2 =>
+      let v := really_fresh_in nnrc_unshadow_sep "tinv$" nil e in
+      match nnrc_extract_invariant v (x::nil) e2 with
+      | Some (f,e2') => NNRCLet v f (NNRCFor x e1 e2')
+      | None => e
+      end
+    | NNRCUnop OpFlatten (NNRCLet x e1 (NNRCFor y e2 e3)) =>
+      NNRCLet x e1 (NNRCUnop OpFlatten (NNRCFor y e2 e3))
+    | _ => e
+    end.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
