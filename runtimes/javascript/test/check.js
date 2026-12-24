@@ -75,21 +75,49 @@ function show(v) {
   });
 }
 
-/* bagLookup must do what the plain filter does: return the same elements in the
- * same order, or throw the same error. */
-function likeFilter(runtime, args) {
+/* Some operators avoid comparing all pairs, and the runtime keeps the version
+ * that does: each must do what that reference does, return the same result in
+ * the same order, or throw the same error. */
+const REFERENCES = {
+  bagLookup: 'bagLookupFilter',
+  distinct: 'distinctScan',
+  groupBy: 'groupByScan',
+};
+
+/* Are two results identical: the same values (-0 is not 0), with the fields in
+ * the same order?  The elements of collections and the values of the fields are
+ * compared as objects down to `depth`: below, they must be the very same ones,
+ * since they come from the arguments. */
+function identical(x, y, depth) {
+  if (Object.is(x, y)) return true;
+  if (depth === 0 || x === null || y === null || typeof x !== 'object' || typeof y !== 'object') {
+    return false;
+  }
+  const names = Object.keys(x);
+  const others = Object.keys(y);
+  return Array.isArray(x) === Array.isArray(y) && names.length === others.length &&
+    names.every((name, i) => name === others[i] && identical(x[name], y[name], depth - 1));
+}
+
+/* How deep the runtime builds new values: the box and its array, and for
+ * groupBy the records, the boxes of the groups and their arrays. */
+const DEPTH = { bagLookup: 2, distinct: 2, groupBy: 5 };
+
+function likeReference(runtime, op, args) {
+  if (!has(REFERENCES, op)) return true;
   const outcome = (name) => {
     try {
-      return runtime(name)(...args);
+      return { value: runtime(name)(...args) };
     } catch (err) {
-      return err.message;
+      return { error: err.message };
     }
   };
-  const found = outcome('bagLookup');
-  const filtered = outcome('bagLookupFilter');
-  if (typeof found === 'string' || typeof filtered === 'string') return found === filtered;
-  return found.$length === filtered.$length &&
-    found.$coll.every((x, i) => x === filtered.$coll[i]);
+  const found = outcome(op);
+  const reference = outcome(REFERENCES[op]);
+  if (found.error !== undefined || reference.error !== undefined) {
+    return found.error === reference.error;
+  }
+  return identical(found.value, reference.value, DEPTH[op]);
 }
 
 /* Calls the operator of a case on `args`.  `agrees` says whether this is what
@@ -103,8 +131,8 @@ function run(runtime, c, args, slack) {
   }
   /* values are immutable in Rocq */
   diff.modified = !args.every((a, i) => same(a, c.args[i]));
-  diff.unlikeFilter = c.op === 'bagLookup' && !likeFilter(runtime, args);
-  diff.agrees = !diff.modified && !diff.unlikeFilter &&
+  diff.unlikeReference = !likeReference(runtime, c.op, args);
+  diff.agrees = !diff.modified && !diff.unlikeReference &&
     (c.expected === undefined || (diff.error === undefined && same(diff.result, c.expected)));
   return diff;
 }
@@ -259,12 +287,12 @@ function main(file, showKnown) {
     const op = operators.get(name);
     op.cases += 1;
     if (c.expected !== undefined) op.compared += 1;
-    /* The runtime is free when Rocq returns None, but bagLookup is still
-     * compared with the plain filter. */
-    else if (c.op !== 'bagLookup') return;
+    /* The runtime is free when Rocq returns None, but is still compared with its
+     * reference. */
+    else if (!has(REFERENCES, c.op)) return;
     const diffs = runs().filter((d) => !d.agrees);
     if (diffs.length === 0) return;
-    const unknown = diffs.find((d) => d.modified || d.unlikeFilter || known(d) === undefined);
+    const unknown = diffs.find((d) => d.modified || d.unlikeReference || known(d) === undefined);
     if (unknown !== undefined) {
       op.unknown.push(unknown);
     } else {
@@ -282,11 +310,11 @@ function main(file, showKnown) {
       for (const step of c.steps) {
         const args = [colls[step.on], ...step.args.slice(1).map((a) => decode(a, false))];
         const diff = run(runtime, step, args, false);
-        count(`${step.op} (sequences)`, step, () => [diff]);
+        count(`${step.op} (${c.label || 'sequences'})`, step, () => [diff]);
         if (step.op === 'union') colls.push(diff.result);
       }
     } else {
-      count(c.op, c, () => [false, true].map(
+      count(c.label === undefined ? c.op : `${c.op} (${c.label})`, c, () => [false, true].map(
         (slack) => run(runtime, c, c.args.map((a) => decode(a, slack)), slack)));
     }
   }
@@ -300,7 +328,7 @@ function main(file, showKnown) {
       console.log(`      expected ${JSON.stringify(d.case.expected)}`);
       console.log(`      ${d.error === undefined ? `result   ${show(d.result)}` : `threw    ${d.error}`}` +
                   `${d.modified ? ' and modified an argument' : ''}` +
-                  `${d.unlikeFilter ? ' and differs from the plain filter' : ''}`);
+                  `${d.unlikeReference ? ` and differs from ${REFERENCES[d.case.op]}` : ''}`);
     }
   };
   console.log('operator: cases, compared, differences (known)');

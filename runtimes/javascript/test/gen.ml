@@ -396,6 +396,103 @@ let sequence () =
   obj [ ("sequence", json (Coq_ejarray start));
         ("steps", "[" ^ String.concat "," (List.rev !steps) ^ "]") ]
 
+(* distinct and groupBy avoid comparing all pairs when every value has a key:
+   bags of a few hundred elements with many duplicates, where some have none. *)
+
+(* Values with a key.  Strings look like numbers or like parts of a key, and
+   records differ by their sets of fields. *)
+let text () =
+  Coq_ejstring (pick [ ""; "1"; "01"; "-0"; "a"; "T"; "n"; "1:a"; "s1:a"; "f1;"; "}"; "{"; "\xc3\xa9" ])
+
+let keyed_scalar () =
+  match int 8 with
+  | 0 -> Coq_ejbigint (int 30 - 5)
+  | 1 ->
+    Coq_ejnumber
+      (pick [ 0.; -0.; 1.; -1.; 0.5; 100.; 1e21; Float.infinity; Float.neg_infinity ])
+  | 2 -> text ()
+  | 3 -> bool ()
+  | 4 -> Coq_ejnull
+  | 5 -> date ()
+  | 6 -> Coq_ejbigint (int 2)
+  | _ -> Coq_ejnumber (float_of_int (int 2))
+
+let some_fields names g =
+  fields (List.map (fun k -> (k, g ())) (subset names))
+
+let sum_of g = fields [ (pick [ "$left"; "$right" ], g ()) ]
+
+let rec keyed depth =
+  if depth = 0 || chance 40 then keyed_scalar ()
+  else
+    let v () = keyed (depth - 1) in
+    if chance 50 then sum_of v else some_fields [ "1"; "a"; "a1"; "b" ] v
+
+(* Values without a key: NaN, and collections, whose order does not matter. *)
+let unkeyed () =
+  let nan () = Coq_ejnumber Float.nan in
+  let coll () = Coq_ejarray (up_to 2 (fun () -> Coq_ejbigint (int 3))) in
+  let v () = if chance 50 then nan () else coll () in
+  match int 3 with
+  | 0 -> v ()
+  | 1 -> sum_of v
+  | _ -> fields [ ("a", v ()); ("b", keyed_scalar ()) ]
+
+let repeat n g = List.init n (fun _ -> g ())
+
+(* A generator that draws from a few values of g, and their reorderings. *)
+let few n g =
+  let values = Array.of_list (repeat n g) in
+  fun () ->
+    let v = values.(int n) in
+    if chance 20 then reorder v else v
+
+(* One bag in three has values without a key, sometimes a single one. *)
+let large g =
+  let values = few (5 + int 60) g in
+  let l = repeat (100 + int 300) values in
+  match int 6 with
+  | 0 ->
+    let others = few 4 unkeyed in
+    List.map (fun v -> if chance 10 then others () else v) l
+  | 1 ->
+    let at = int (List.length l) and other = unkeyed () in
+    List.mapi (fun i v -> if i = at then other else v) l
+  | _ -> l
+
+let large_elements () =
+  match int 6 with
+  | 0 -> fun () -> Coq_ejbigint (int 1000)
+  | 1 -> text
+  | 2 -> fun () -> sum_of keyed_scalar
+  | 3 -> fun () -> some_fields [ "a"; "b" ] keyed_scalar
+  | _ -> fun () -> keyed 2
+
+(* Rows with several fields to group by.  In some cases a field has values
+   without a key. *)
+let large_group_by () =
+  let without_key = chance 30 in
+  let complete = chance 90 in
+  let column () =
+    let values = few (2 + int 4) (fun () -> keyed 1) in
+    if without_key && chance 40 then
+      let others = few 3 unkeyed in
+      fun () -> if chance 5 then others () else values ()
+    else values
+  in
+  let a = column () and b = column () and k = column () and c = column () in
+  let row () =
+    let row = [ ("a", a ()); ("b", b ()); ("c", c ()); ("k", k ()) ] in
+    fields (List.filter (fun _ -> complete || chance 90) row)
+  in
+  [ Coq_ejstring (pick [ "g"; "a"; "c" ]); strings (subset [ "a"; "b"; "k" ]);
+    Coq_ejarray (repeat (100 + int 300) row) ]
+
+let large_cases = 100
+
+let large_case op args =
+  obj (("label", quote "large") :: call_fields op args (eval op args))
+
 let () =
   let brand (sub, sup) = obj [ ("sub", quote sub); ("sup", quote sup) ] in
   print_endline (obj [ ("inheritance", list brand hierarchy) ]);
@@ -406,4 +503,11 @@ let () =
        | None ->
          for _ = 1 to cases_per_operator do print_endline (case op) done)
     operators;
-  for _ = 1 to cases_per_operator do print_endline (sequence ()) done
+  for _ = 1 to cases_per_operator do print_endline (sequence ()) done;
+  for _ = 1 to large_cases do
+    let g = large_elements () in
+    print_endline (large_case EJsonRuntimeDistinct [ Coq_ejarray (large g) ])
+  done;
+  for _ = 1 to large_cases do
+    print_endline (large_case EJsonRuntimeGroupBy (large_group_by ()))
+  done
