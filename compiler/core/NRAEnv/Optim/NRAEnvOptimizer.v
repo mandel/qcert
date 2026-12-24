@@ -2449,6 +2449,63 @@ destruct p1; simpl; try reflexivity.
   Definition teither_app_over_aright_step_correct {model:basic_model}
     := mkOptimizerStepModel teither_app_over_aright_step teither_app_over_aright_fun_correctness.
 
+  Definition teither_app_over_either_const_fun {fruntime:foreign_runtime} (p:nraenv) :=
+    match p with
+    | NRAEnvApp (NRAEnvEither a b)
+                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dleft u))) x) =>
+      (* duplicating a shrinks the term only when it is small *)
+      if (nraenv_ignores_id_fun a && Nat.ltb (nraenv_size a) 3)%bool
+      then NRAEnvApp (NRAEnvEither (NRAEnvEither a b) a) x
+      else p
+    | NRAEnvApp (NRAEnvEither a b)
+                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dright u))) x) =>
+      (* duplicating b shrinks the term only when it is small *)
+      if (nraenv_ignores_id_fun b && Nat.ltb (nraenv_size b) 3)%bool
+      then NRAEnvApp (NRAEnvEither (NRAEnvEither a b) b) x
+      else p
+    | _ => p
+    end.
+
+  Lemma teither_app_over_either_const_fun_correctness {model:basic_model} (p:nraenv) :
+    p ⇒ₓ teither_app_over_either_const_fun p.
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    destruct p2; try reflexivity.
+    destruct p2_1; try reflexivity.
+    destruct p2_1_1; try reflexivity.
+    destruct p2_1_2; try reflexivity.
+    destruct d; try reflexivity; simpl.
+    - case_eq (nraenv_ignores_id_fun p1_1 && Nat.ltb (nraenv_size p1_1) 3)%bool; intros H; try reflexivity.
+      apply Bool.andb_true_iff in H; destruct H as [H _].
+      rewrite <- nraenv_ignores_id_eq in H.
+      apply nraenv_ignores_id_nraenv_core_eq in H.
+      apply lift_tnraenv_eq_to_tnraenv_core_eq_l; simpl.
+      rewrite teither_app_over_either_id_app_arrow.
+      rewrite teither_app_over_dleft_arrow.
+      rewrite (tapp_over_ignoreid_arrow _ _ H).
+      reflexivity.
+    - case_eq (nraenv_ignores_id_fun p1_2 && Nat.ltb (nraenv_size p1_2) 3)%bool; intros H; try reflexivity.
+      apply Bool.andb_true_iff in H; destruct H as [H _].
+      rewrite <- nraenv_ignores_id_eq in H.
+      apply nraenv_ignores_id_nraenv_core_eq in H.
+      apply lift_tnraenv_eq_to_tnraenv_core_eq_l; simpl.
+      rewrite teither_app_over_either_id_app_arrow.
+      rewrite teither_app_over_dright_arrow.
+      rewrite (tapp_over_ignoreid_arrow _ _ H).
+      reflexivity.
+  Qed.
+
+  Definition teither_app_over_either_const_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/either const" (* name *)
+         "Push an Either through an Either whose other branch is a constant Left/Right" (* description *)
+         "teither_app_over_either_const_fun" (* lemma name *)
+         teither_app_over_either_const_fun (* lemma *).
+
+  Definition teither_app_over_either_const_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_app_over_either_const_step teither_app_over_either_const_fun_correctness.
+
   (* *)
 
   Definition tnested_map_over_singletons_fun {fruntime:foreign_runtime} (p:nraenv) :=
@@ -3055,6 +3112,126 @@ destruct p1; simpl; try reflexivity.
   Definition tbool3_share_step_correct {model:basic_model}
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
 
+  (* bool3 dead right: the Right branch of the innermost application in
+     the template is dead, see bool3_dead_right (NRAEnvRewrite.v) and
+     tbool3_dead_right_arrow (TNRAEnvRewrite.v).  The template is matched
+     before or after tbool3_share_fun (the shared operands [Env.s1#] and
+     [Env.s2#] ignore ID).  The output no longer matches, since the dead
+     branch is then a constant. *)
+
+  Definition nraenv_bool3_template_dead {fruntime:foreign_runtime}
+             (b:binary_op) (f1 e1 d1 f2 e2 d2 d3 n1 n2 d:nraenv) : nraenv :=
+    NRAEnvApp
+      (NRAEnvEither
+         (NRAEnvApp
+            (NRAEnvEither
+               (NRAEnvApp
+                  (NRAEnvEither
+                     (NRAEnvUnop OpLeft
+                                 (NRAEnvBinop b NRAEnvID
+                                              (NRAEnvApp (NRAEnvEither NRAEnvID d) n2)))
+                     (NRAEnvUnop OpRight NRAEnvID))
+                  n1)
+               (NRAEnvApp
+                  (NRAEnvEither NRAEnvID d1)
+                  (NRAEnvBinop OpBagNth
+                               (NRAEnvSelect (NRAEnvEither f1 e1) (NRAEnvUnop OpBag n1))
+                               (NRAEnvConst (dnat Z0)))))
+            n2)
+         (NRAEnvApp
+            (NRAEnvEither
+               (NRAEnvApp
+                  (NRAEnvEither NRAEnvID d2)
+                  (NRAEnvBinop OpBagNth
+                               (NRAEnvSelect (NRAEnvEither f2 e2) (NRAEnvUnop OpBag n2))
+                               (NRAEnvConst (dnat Z0))))
+               d3)
+            n2))
+      n1.
+
+  Definition tbool3_dead_right_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvUnop OpRight NRAEnvID)) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID d1)
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f1 e1) (NRAEnvUnop OpBag n1b))
+                                 (NRAEnvConst (dnat Z0)))))
+              n2b)
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID d2)
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f2 e2) (NRAEnvUnop OpBag n2c))
+                                 (NRAEnvConst (dnat Z0))))
+                 d3)
+              n2d))
+        n1c =>
+      if (equiv_decb n1a n1b && equiv_decb n1a n1c
+          && equiv_decb n2a n2b && equiv_decb n2a n2c && equiv_decb n2a n2d
+          && nraenv_ignores_id_fun n2a
+          && (match b with OpAnd | OpOr => true | _ => false end))%bool
+      then
+        nraenv_bool3_template_dead b f1 e1 d1 f2 e2 d2 d3 n1a n2a
+                                   (NRAEnvConst (dbool false))
+      else p
+    | _ => p
+    end.
+
+  Lemma tbool3_dead_right_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tbool3_dead_right_fun p.
+  Proof.
+    assert (Hrefl: forall q:nraenv, q ⇒ₓ q)
+      by (intros q; unfold tnraenv_rewrites_to; auto).
+    unfold tbool3_dead_right_fun.
+    repeat match goal with
+           | |- tnraenv_rewrites_to _ (match ?t with _ => _ end) =>
+             lazymatch type of t with
+             | bool => fail
+             | _ => destruct t; try apply Hrefl
+             end
+           end.
+    all: try (match goal with
+              | |- _ ⇒ₓ (if ?c then _ else _) =>
+                destruct c eqn:Hc; [|apply Hrefl]
+              end).
+    repeat match type of Hc with
+           | (_ && _)%bool = true =>
+             apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+           end.
+    assert (Heq: forall a a':nraenv, equiv_decb a a' = true -> a = a').
+    { intros a a' H. unfold equiv_decb in H.
+      destruct (equiv_dec a a') as [e|e]; [exact e|discriminate]. }
+    repeat match goal with
+           | H : equiv_decb _ _ = true |- _ => apply Heq in H; subst
+           end.
+    assert (Hb: b = OpAnd \/ b = OpOr)
+      by (destruct b; simpl in *; try discriminate; auto).
+    apply tbool3_dead_right_arrow; try exact Hb.
+    apply nraenv_ignores_id_nraenv_core_eq; apply nraenv_ignores_id_eq; assumption.
+  Qed.
+
+  Definition tbool3_dead_right_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "bool3 dead right" (* name *)
+         "Replace the dead Right branch of the SQL AND/OR template by false" (* description *)
+         "tbool3_dead_right_fun" (* lemma name *)
+         tbool3_dead_right_fun (* lemma *).
+
+  Definition tbool3_dead_right_step_correct {model:basic_model}
+    := mkOptimizerStepModel tbool3_dead_right_step tbool3_dead_right_fun_correctness.
+
 
   (* app-env/app body, without copying a computation.
 
@@ -3396,6 +3573,7 @@ destruct p1; simpl; try reflexivity.
         ; teither_app_over_dright_step
         ; teither_app_over_aleft_step
         ; teither_app_over_aright_step
+        ; teither_app_over_either_const_step
         ; tnested_map_over_singletons_step
         ; tappenv_mapenv_to_map_step
         ; trproject_nil_step
@@ -3415,6 +3593,7 @@ destruct p1; simpl; try reflexivity.
         ; tbool3_share_step
         ; tappenv_over_app_nodup_step
         ; tdot_over_rec_tree_step
+        ; tbool3_dead_right_step
         ; tnull_binop_share_step
       ].
 
@@ -3500,6 +3679,7 @@ destruct p1; simpl; try reflexivity.
         ; teither_app_over_dright_step_correct
         ; teither_app_over_aleft_step_correct
         ; teither_app_over_aright_step_correct
+        ; teither_app_over_either_const_step_correct
         ; tnested_map_over_singletons_step_correct
         ; tappenv_mapenv_to_map_step_correct
         ; trproject_nil_step_correct
@@ -3519,6 +3699,7 @@ destruct p1; simpl; try reflexivity.
         ; tbool3_share_step_correct
         ; tappenv_over_app_nodup_step_correct
         ; tdot_over_rec_tree_step_correct
+        ; tbool3_dead_right_step_correct
         ; tnull_binop_share_step_correct
       ].
 
