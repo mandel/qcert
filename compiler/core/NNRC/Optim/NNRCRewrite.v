@@ -2230,6 +2230,72 @@ Section NNRCRewrite.
       reflexivity.
   Qed.
 
+  (** Shape tests for the inlining of a record of cheap fields that is used once *)
+
+  (** A variable, a constant, or a path of field accesses from one of them *)
+  Fixpoint inline_rec_once_cheap_field (e:nnrc) : bool :=
+    match e with
+    | NNRCVar _ => true
+    | NNRCConst _ => true
+    | NNRCUnop (OpDot _) e1 => inline_rec_once_cheap_field e1
+    | _ => false
+    end.
+
+  (** A tree of record concatenations whose leaves are single-field records of cheap fields *)
+  Fixpoint inline_rec_once_cheap_rec_tree (e:nnrc) : bool :=
+    match e with
+    | NNRCUnop (OpRec _) e1 => inline_rec_once_cheap_field e1
+    | NNRCBinop OpRecConcat e1 e2 =>
+      inline_rec_once_cheap_rec_tree e1 && inline_rec_once_cheap_rec_tree e2
+    | _ => false
+    end.
+
+  (** [x] has exactly one free occurrence in [e] ([nnrc_free_vars] keeps multiplicities) *)
+  Definition inline_rec_once_occurs_once (x:var) (e:nnrc) : bool :=
+    Nat.eqb (count_occ string_dec (nnrc_free_vars e) x) 1.
+
+  (** Untyped inlining of a let.
+
+      [LET x := e1 IN e2] and [e2[x := e1]] are not equivalent: when the
+      occurrence of [x] is not evaluated, the former still requires [e1] to
+      evaluate.  They agree when [e1] does evaluate. *)
+
+  Lemma let_inline_eq_when_defined x e1 e2 :
+    forall (h:brand_relation_t) (cenv env:bindings) (d:data),
+      @nnrc_eval _ h cenv env e1 = Some d ->
+      @nnrc_eval _ h cenv env (NNRCLet x e1 e2)
+      = @nnrc_eval _ h cenv env
+                   (nnrc_subst (unshadow_simpl (nnrc_free_vars e1) e2) x e1).
+  Proof.
+    intros h cenv env d eval1.
+    transitivity (@nnrc_eval _ h cenv ((x,d)::env)
+                             (unshadow_simpl (nnrc_free_vars e1) e2)).
+    - unfold unshadow_simpl.
+      rewrite nnrc_unshadow_eval.
+      unfold nnrc_eval in *; simpl.
+      rewrite eval1; reflexivity.
+    - apply nnrc_eval_cons_subst_disjoint; trivial.
+      intros y inbound infree.
+      exact (unshadow_avoid _ _ _ _ _ infree inbound).
+  Qed.
+
+  Lemma let_inline_refines x e1 e2 :
+    forall (h:brand_relation_t) (cenv env:bindings) (v:data),
+      @nnrc_eval _ h cenv env (NNRCLet x e1 e2) = Some v ->
+      @nnrc_eval _ h cenv env
+                 (nnrc_subst (unshadow_simpl (nnrc_free_vars e1) e2) x e1)
+      = Some v.
+  Proof.
+    intros h cenv env v evalv.
+    case_eq (@nnrc_eval _ h cenv env e1).
+    - intros d eval1.
+      rewrite <- (let_inline_eq_when_defined x e1 e2 h cenv env d eval1).
+      exact evalv.
+    - intros eval1.
+      unfold nnrc_eval in *; simpl in evalv.
+      rewrite eval1 in evalv; discriminate.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
