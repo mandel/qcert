@@ -402,7 +402,7 @@ function nth(b1, n) {
 function count(v) {
   return arrayLength(v);
 }
-function contains(v, b) {
+function containsScan(v, b) {
   const content = unboxColl(b);
   for (let i = 0; i < collLength(b); i=i+1) {
     if (equal(v, content[i])) {
@@ -422,15 +422,25 @@ function bagLookupFilter(b, s, v) {
   }
   return boxColl(result);
 }
-/* bagLookup is bagLookupFilter with an index, for repeated lookups.
+/* bagLookup is bagLookupFilter with an index, for repeated lookups, and
+ * contains is containsScan with one, for repeated tests.
  *
- * The index relies on this: the array of a collection only grows (union and
+ * An index relies on this: the array of a collection only grows (union and
  * arrayPush append to it), and its elements do not change.  So a position below
  * the $length of a collection holds the same value for ever, and what has been
  * indexed stays true.  A caller of compiled code must therefore not modify an
  * input (the array, or the records in it) between two executions.
  */
-const bagIndexes = new WeakMap(); /* array -> field -> index */
+const bagIndexes = new WeakMap(); /* array -> field or bagElements -> index */
+const bagElements = Symbol('elements'); /* the index of contains, not a field */
+function bagFields(content) {
+  let fields = bagIndexes.get(content);
+  if (fields === undefined) {
+    fields = new Map();
+    bagIndexes.set(content, fields);
+  }
+  return fields;
+}
 
 /* The values that are indexed are the simple ones: a bigint, a string, a
  * boolean, a number other than NaN, and $left or $right of one of those.  If v
@@ -511,11 +521,7 @@ function valueKeys(content, length) {
 /* The index of the field s of an array: for each kind, a map from a value to the
  * positions, in ascending order, among the first `indexed` ones. */
 function bagIndex(content, s) {
-  let fields = bagIndexes.get(content);
-  if (fields === undefined) {
-    fields = new Map();
-    bagIndexes.set(content, fields);
-  }
+  const fields = bagFields(content);
   let index = fields.get(s);
   if (index === undefined) {
     index = { indexed: 0, plain: new Map(), $left: new Map(), $right: new Map() };
@@ -551,6 +557,42 @@ function bagLookup(b, s, v) {
     result.push(content[i]);
   }
   return boxColl(result);
+}
+/* The first test of an array scans it, and only records that it was tested: an
+ * array tested once is not indexed.  The index of the following tests maps the
+ * key of an element to its first position, among the first `indexed` ones. */
+function contains(v, b) {
+  const content = unboxColl(b);
+  if (!Array.isArray(content)) {
+    return containsScan(v, b);
+  }
+  const fields = bagFields(content);
+  let index = fields.get(bagElements);
+  if (index === undefined) {
+    fields.set(bagElements, null);
+    return containsScan(v, b);
+  }
+  const key = valueKey(v);
+  if (key === null) {
+    return containsScan(v, b);
+  }
+  if (index === null) {
+    index = { indexed: 0, positions: new Map() };
+    fields.set(bagElements, index);
+  }
+  const length = collLength(b);
+  while (index.indexed < length) {
+    const k = valueKey(content[index.indexed]);
+    if (k === null) {
+      return containsScan(v, b); /* the index stops before this element */
+    }
+    if (!index.positions.has(k)) {
+      index.positions.set(k, index.indexed);
+    }
+    index.indexed = index.indexed + 1;
+  }
+  const position = index.positions.get(key);
+  return position !== undefined && position < length; /* not added after b */
 }
 function compareOfMultipleCriterias(scl) {
   const criterias = unboxColl(scl);
