@@ -1461,6 +1461,58 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* either on a variable: in the branches, the side of the variable is known.
+
+     either x (xl → el) (xr → er): in el, x is left xl, and in er it is
+     right xr. The eithers that el and er make on x again are decided. A
+     branch whose variable is x itself is left alone. *)
+  Definition teither_same_var_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither (NNRCVar x) xl el xr er =>
+      NNRCEither (NNRCVar x)
+                 xl (if string_dec x xl then el else nnrc_either_same_replace x xl true el)
+                 xr (if string_dec x xr then er else nnrc_either_same_replace x xr false er)
+    | _ => e
+    end.
+
+  Lemma teither_same_var_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_same_var_fun e).
+  Proof.
+    destruct e as [ | | | | | | | |ed xl el xr er| ]; try reflexivity.
+    destruct ed as [ |x| | | | | | | | ]; try reflexivity; simpl.
+    destruct (string_dec x xl) as [? | nl]; destruct (string_dec x xr) as [? | nr].
+    - reflexivity.
+    - apply teither_same_var_right_arrow; trivial.
+    - apply teither_same_var_left_arrow; trivial.
+    - eapply tnnrc_rewrites_to_trans.
+      + apply teither_same_var_left_arrow; eassumption.
+      + apply teither_same_var_right_arrow; trivial.
+  Qed.
+
+  Lemma teither_same_var_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_same_var_fun e).
+  Proof.
+    destruct e as [ | | | | | | | |ed xl el xr er| ]; try reflexivity.
+    destruct ed as [ |x| | | | | | | | ]; try reflexivity; simpl.
+    destruct (string_dec x xl) as [? | nl]; destruct (string_dec x xr) as [? | nr].
+    - reflexivity.
+    - apply either_same_right; trivial.
+    - apply either_same_left; trivial.
+    - etransitivity.
+      + apply either_same_left; eassumption.
+      + apply either_same_right; trivial.
+  Qed.
+
+  Definition teither_same_var_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/same var" (* name *)
+         "In the branches of an either on a variable, decide the eithers on the same variable" (* description *)
+         "teither_same_var_fun" (* lemma name *)
+         teither_same_var_fun (* lemma *).
+
+  Definition teither_same_var_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_same_var_step teither_same_var_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1494,6 +1546,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; teither_same_var_step
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
@@ -1533,6 +1586,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; teither_same_var_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct

@@ -682,6 +682,123 @@ Section TNNRCRewrite.
       repeat (econstructor; eauto 2).
     Qed.
 
+  (** Under a binder, the replaced branch keeps its type. *)
+  Lemma either_same_type_under_binder x v (tx tv t':rtype) (y:var) b b' τcenv τenv τ :
+    (forall τenv τ,
+        lookup equiv_dec τenv x = Some tx ->
+        lookup equiv_dec τenv v = Some tv ->
+        nnrc_type τcenv τenv b τ -> nnrc_type τcenv τenv b' τ) ->
+    lookup equiv_dec τenv x = Some tx ->
+    lookup equiv_dec τenv v = Some tv ->
+    nnrc_type τcenv ((y,t')::τenv) b τ ->
+    nnrc_type τcenv ((y,t')::τenv) (if in_dec string_dec y (x::v::nil) then b else b') τ.
+  Proof.
+    intros IH Hx Hv Ht.
+    destruct (in_dec string_dec y (x::v::nil)) as [?|nin]; [exact Ht| ].
+    destruct (either_same_lookup_skip x v y t' τenv nin) as [Ex Ev].
+    apply IH; [etransitivity; [exact Ex|exact Hx] | etransitivity; [exact Ev|exact Hv] | exact Ht].
+  Qed.
+
+  (** Deciding the eithers on [x] keeps the type. *)
+  Lemma nnrc_either_same_replace_type x v (side:bool) τl τr e τcenv τenv τ :
+    lookup equiv_dec τenv x = Some (Either τl τr) ->
+    lookup equiv_dec τenv v = Some (if side then τl else τr) ->
+    nnrc_type τcenv τenv e τ ->
+    nnrc_type τcenv τenv (nnrc_either_same_replace x v side e) τ.
+  Proof.
+    revert τenv τ; induction e; intros τenv τ Hx Hv Ht;
+      cbn [nnrc_either_same_replace]; try exact Ht.
+    - unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; [eassumption|apply IHe1; assumption|apply IHe2; assumption].
+    - unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; [eassumption|apply IHe; assumption].
+    - pose proof (fun t τ => either_same_type_under_binder
+                               x v _ _ t v0 _ _ τcenv τenv τ IHe2 Hx Hv) as H2.
+      unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; [apply IHe1; eassumption|apply H2; assumption].
+    - pose proof (fun t τ => either_same_type_under_binder
+                               x v _ _ t v0 _ _ τcenv τenv τ IHe2 Hx Hv) as H2.
+      unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; [apply IHe1; eassumption|apply H2; assumption].
+    - unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; [apply IHe1; assumption|apply IHe2; assumption|apply IHe3; assumption].
+    - pose proof (fun t τ => either_same_type_under_binder
+                               x v _ _ t v0 _ _ τcenv τenv τ IHe2 Hx Hv) as H2.
+      pose proof (fun t τ => either_same_type_under_binder
+                               x v _ _ t v1 _ _ τcenv τenv τ IHe3 Hx Hv) as H3.
+      set (el' := if in_dec string_dec v0 (x::v::nil) then e2
+                  else nnrc_either_same_replace x v side e2) in *.
+      set (er' := if in_dec string_dec v1 (x::v::nil) then e3
+                  else nnrc_either_same_replace x v side e3) in *.
+      assert (Hother:
+                nnrc_type τcenv τenv
+                          (NNRCEither (nnrc_either_same_replace x v side e1) v0 el' v1 er') τ).
+      { specialize (IHe1 τenv).
+        unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+        econstructor; [apply IHe1; eassumption|apply H2; assumption|apply H3; assumption]. }
+      destruct e1; try exact Hother.
+      destruct (string_dec v2 x) as [eqq| ]; try exact Hother.
+      subst v2; unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      match goal with
+      | H : nnrc_core_type _ _ (NNRCVar x) _ |- _ => inversion H; subst
+      end.
+      match goal with
+      | H : lookup equiv_dec τenv x = Some ?t |- _ =>
+        assert (E: Some t = Some (Either τl τr)) by (etransitivity; [symmetry; exact H|exact Hx])
+      end.
+      assert (E': proj1_sig (Either τl0 τr0) = proj1_sig (Either τl τr)) by congruence.
+      simpl in E'; inversion E'.
+      assert (El: τl0 = τl) by (apply rtype_fequal; assumption).
+      assert (Er: τr0 = τr) by (apply rtype_fequal; assumption).
+      subst τl0 τr0.
+      destruct side; cbn [nnrc_to_nnrc_base];
+        (econstructor; [constructor; exact Hv| ]).
+      + apply H2; assumption.
+      + apply H3; assumption.
+  Qed.
+
+  Lemma teither_same_var_left_arrow x xl el xr er :
+    x <> xl ->
+    tnnrc_rewrites_to (NNRCEither (NNRCVar x) xl el xr er)
+                      (NNRCEither (NNRCVar x) xl (nnrc_either_same_replace x xl true el) xr er).
+  Proof.
+    intros Hneq.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply either_same_left; trivial.
+    - intros τcenv τenv τout Ht.
+      unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; try eassumption.
+      match goal with
+      | H : nnrc_core_type _ _ (NNRCVar x) _ |- _ => inversion H; subst
+      end.
+      apply (@nnrc_either_same_replace_type x xl true τl τr); [ | |assumption].
+      + simpl; match goal with |- context [if ?c then _ else _] => destruct c as [eqq| ] end;
+          [elim Hneq; apply eqq|assumption].
+      + simpl; match goal with |- context [if ?c then _ else _] => destruct c as [ |nn] end;
+          [reflexivity|elim nn; reflexivity].
+  Qed.
+
+  Lemma teither_same_var_right_arrow x xl el xr er :
+    x <> xr ->
+    tnnrc_rewrites_to (NNRCEither (NNRCVar x) xl el xr er)
+                      (NNRCEither (NNRCVar x) xl el xr (nnrc_either_same_replace x xr false er)).
+  Proof.
+    intros Hneq.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply either_same_right; trivial.
+    - intros τcenv τenv τout Ht.
+      unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *; inversion Ht; subst.
+      econstructor; try eassumption.
+      match goal with
+      | H : nnrc_core_type _ _ (NNRCVar x) _ |- _ => inversion H; subst
+      end.
+      apply (@nnrc_either_same_replace_type x xr false τl τr); [ | |assumption].
+      + simpl; match goal with |- context [if ?c then _ else _] => destruct c as [eqq| ] end;
+          [elim Hneq; apply eqq|assumption].
+      + simpl; match goal with |- context [if ?c then _ else _] => destruct c as [ |nn] end;
+          [reflexivity|elim nn; reflexivity].
+  Qed.
+
   Lemma tnnrcunop_over_if_arrow op e1 e2 e3:
     tnnrc_rewrites_to
       (NNRCUnop op (NNRCIf e1 e2 e3))
