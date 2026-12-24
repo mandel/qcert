@@ -3056,6 +3056,98 @@ destruct p1; simpl; try reflexivity.
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
 
 
+  (* app-env/app body, without copying a computation.
+
+     tappenv_over_app_fun turns (p1 ◯ p2) ◯ₑ p3 into (p1 ◯ₑ p3) ◯ (p2 ◯ₑ p3)
+     whenever p3 ignores ID, which evaluates p3 twice.  When p3 binds shared
+     operands in the environment (share/bool3, or the comparison template of
+     SQLToNRACert, [a#: n1] ⊕ [b#: n2]), this copies them back at every
+     level, and the plan grows until the cost function of the phase rejects
+     all of its rewrites.
+
+     This variant pushes the environment only where nothing is computed
+     twice: into p2 alone when p1 ignores the environment, into p1 alone
+     when p2 ignores it, and into both only when p3 is cheap, that is, made
+     of ID, Env, constants, table reads, record, bag, left and right
+     constructors and field reads. *)
+  Definition unary_op_is_cheap {fruntime:foreign_runtime} (u:unary_op) : bool :=
+    match u with
+    | OpIdentity | OpRec _ | OpDot _ | OpBag | OpLeft | OpRight => true
+    | _ => false
+    end.
+
+  Fixpoint nraenv_is_cheap {fruntime:foreign_runtime} (p:nraenv) : bool :=
+    match p with
+    | NRAEnvID => true
+    | NRAEnvEnv => true
+    | NRAEnvConst _ => true
+    | NRAEnvGetConstant _ => true
+    | NRAEnvUnop u p1 => (unary_op_is_cheap u && nraenv_is_cheap p1)%bool
+    | NRAEnvBinop OpRecConcat p1 p2 => (nraenv_is_cheap p1 && nraenv_is_cheap p2)%bool
+    | _ => false
+    end.
+
+  Definition tappenv_over_app_nodup_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvAppEnv (NRAEnvApp p1 p2) p3 =>
+      if (nraenv_ignores_env_fun p1) then
+        NRAEnvApp p1 (NRAEnvAppEnv p2 p3)
+      else if (nraenv_ignores_id_fun p3) then
+        if (nraenv_ignores_env_fun p2) then
+          NRAEnvApp (NRAEnvAppEnv p1 p3) p2
+        else if (nraenv_is_cheap p3) then
+          NRAEnvApp (NRAEnvAppEnv p1 p3) (NRAEnvAppEnv p2 p3)
+        else p
+      else p
+    | _ => p
+    end.
+
+  Lemma tappenv_over_app_nodup_fun_correctness {model:basic_model} (p:nraenv) :
+    p ⇒ₓ tappenv_over_app_nodup_fun p.
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    simpl.
+    case_eq (nraenv_ignores_env_fun p1_1); intros He1.
+    { apply tappenv_over_app_ie_arrow.
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    case_eq (nraenv_ignores_id_fun p2); intros Hi; [ | reflexivity].
+    apply nraenv_ignores_id_eq in Hi; apply nraenv_ignores_id_nraenv_core_eq in Hi.
+    case_eq (nraenv_ignores_env_fun p1_2); intros He2.
+    { apply tappenv_over_app_ie_arg_arrow; [assumption | ].
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    destruct (nraenv_is_cheap p2); [ | reflexivity].
+    apply tappenv_over_app_arrow; assumption.
+  Qed.
+
+  Lemma tappenv_over_app_nodup_fun_untyped_correctness {fruntime:foreign_runtime} (p:nraenv) :
+    nraenv_eq p (tappenv_over_app_nodup_fun p).
+  Proof.
+    destruct p; try reflexivity.
+    destruct p1; try reflexivity.
+    simpl.
+    case_eq (nraenv_ignores_env_fun p1_1); intros He1.
+    { apply nraenv_eq_nraenv_core_eq. apply appenv_over_app_ie.
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    case_eq (nraenv_ignores_id_fun p2); intros Hi; [ | reflexivity].
+    apply nraenv_ignores_id_eq in Hi; apply nraenv_ignores_id_nraenv_core_eq in Hi.
+    case_eq (nraenv_ignores_env_fun p1_2); intros He2.
+    { apply nraenv_eq_nraenv_core_eq. apply appenv_over_app_ie_arg; [assumption | ].
+      apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption. }
+    destruct (nraenv_is_cheap p2); [ | reflexivity].
+    apply nraenv_eq_nraenv_core_eq. apply appenv_over_app; assumption.
+  Qed.
+
+  Definition tappenv_over_app_nodup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "app-env/app body nodup" (* name *)
+         "Push environment application through application, without evaluating the environment twice unless it is cheap" (* description *)
+         "tappenv_over_app_nodup_fun" (* lemma name *)
+         tappenv_over_app_nodup_fun (* lemma *).
+
+  Definition tappenv_over_app_nodup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tappenv_over_app_nodup_step tappenv_over_app_nodup_fun_correctness.
+
   (* dot over a tree of record constructions.
 
      The existing dot/concat/rec steps resolve a field access on
@@ -3321,6 +3413,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step
         ; tdup_elim_step
         ; tbool3_share_step
+        ; tappenv_over_app_nodup_step
         ; tdot_over_rec_tree_step
         ; tnull_binop_share_step
       ].
@@ -3424,6 +3517,7 @@ destruct p1; simpl; try reflexivity.
         ; tmapconcat_over_singleton_step_correct
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
+        ; tappenv_over_app_nodup_step_correct
         ; tdot_over_rec_tree_step_correct
         ; tnull_binop_share_step_correct
       ].
@@ -3471,7 +3565,7 @@ destruct p1; simpl; try reflexivity.
     [
       optim_step_name tapp_over_app_step
       ; optim_step_name tappenv_over_appenv_step
-      ; optim_step_name tappenv_over_app_step
+      ; optim_step_name tappenv_over_app_nodup_step
       ; optim_step_name tapp_over_appenv_step
       ; optim_step_name tmap_into_id_step
       ; optim_step_name tproduct_singletons_step
@@ -3576,7 +3670,7 @@ destruct p1; simpl; try reflexivity.
       ; optim_step_name tmap_over_flatten_map_step
       ; optim_step_name tapp_over_app_step
       ; optim_step_name tappenv_over_appenv_step
-      ; optim_step_name tappenv_over_app_step
+      ; optim_step_name tappenv_over_app_nodup_step
       ; optim_step_name tapp_over_appenv_step
       ; optim_step_name tmap_into_id_step
       ; optim_step_name tproduct_singletons_step

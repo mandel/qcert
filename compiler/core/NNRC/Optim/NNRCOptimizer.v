@@ -1145,6 +1145,65 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* if on a tree of if/either/let: the test is pushed to the leaves of the
+     tree, where a constant leaf picks its branch.
+
+     if (either x (l -> b) (r -> false)) then a else {}
+     is either x (l -> if b then a else {}) (r -> {}).
+
+     No variable bound in the tree may be free in a branch, and a branch is
+     copied only if it is small. *)
+  Definition tif_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCIf t a b =>
+      if nnrc_if_tree_root t
+         && (Nat.leb (fst (nnrc_if_tree_leaves t)) 1 || nnrc_if_tree_small a)
+         && (Nat.leb (snd (nnrc_if_tree_leaves t)) 1 || nnrc_if_tree_small b)
+         && negb (existsb
+                    (fun v => if in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)
+                              then true else false)
+                    (nnrc_if_tree_binders t))
+      then nnrc_if_tree_push t a b
+      else e
+    | _ => e
+    end.
+
+  Lemma tif_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tif_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply tnnrc_if_tree_push_arrow.
+    apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tif_tree_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tif_tree_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_fun.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    apply nnrc_if_tree_push_eq.
+    apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tif_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/tree" (* name *)
+         "Push a test to the leaves of the if, either and let expressions that compute its condition" (* description *)
+         "tif_tree_fun" (* lemma name *)
+         tif_tree_fun (* lemma *).
+
+  Definition tif_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tif_tree_step tif_tree_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1178,6 +1237,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tif_tree_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1212,6 +1272,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tif_tree_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
@@ -1286,6 +1347,7 @@ Section NNRCOptimizer.
         ; optim_step_name tproject_over_concat_l_step
         ; optim_step_name tproject_over_project_step
         ; optim_step_name tproject_over_either_step
+        ; optim_step_name tif_tree_step
       ].
     
     Remark nnrc_default_optim_list_all_valid {fruntime:foreign_runtime}
