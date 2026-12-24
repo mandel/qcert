@@ -3477,6 +3477,94 @@ Section TNRAEnvRewrite.
     rewrite Bool.negb_involutive; reflexivity.
   Qed.
 
+  (* A typed shared form has the type of a typed template, and so do n1
+     and n2: the types of Env.s1# and Env.s2# are theirs. *)
+  Lemma bool3_shared_type (b:binary_op) (f r n1 n2:nraenv_core) τc τenv τin τout :
+    (b = OpAnd \/ b = OpOr) ->
+    cNRAEnvAppEnv (bool3_template_r b f r (bool3_env_dot "s1#") (bool3_env_dot "s2#"))
+                  (bool3_record n1 n2) ▷ τin >=> τout ⊣ τc;τenv ->
+    (exists τr, τout = Either Bool τr) /\
+    exists τ1 τ2, n1 ▷ τin >=> Either Bool τ1 ⊣ τc;τenv
+                  /\ n2 ▷ τin >=> Either Bool τ2 ⊣ τc;τenv.
+  Proof.
+    intros Hb Hty.
+    inversion Hty; subst; clear Hty.
+    match goal with
+    | H : context [bool3_template_r] |- _ => rename H into Ht
+    end.
+    apply (bool3_template_r_type b f r (bool3_env_dot "s1#") (bool3_env_dot "s2#") _ _ _ _ Hb I I) in Ht.
+    destruct Ht as [Ho [τ1 [τ2 [H1' H2']]]].
+    split; [exact Ho | ].
+    exists τ1, τ2.
+    unfold bool3_record, bool3_env_dot in *.
+    bool3_inversion.
+    repeat match goal with
+           | H : nraenv_core_type _ cNRAEnvEnv _ _ _ |- _ => inversion H; subst; clear H
+           end.
+    repeat match goal with
+           | H : binary_op_type OpRecConcat _ _ _ |- _ => inversion H; subst; clear H
+           | H : unary_op_type (OpRec _) _ _ |- _ => inversion H; subst; clear H
+           | H : unary_op_type (OpDot _) _ _ |- _ => inversion H; subst; clear H
+           end.
+    (* the record of the types of n1 and n2 has these two fields *)
+    destruct τ₁0 as [ | [s1 a1] [ | ? ? ]]; try discriminate.
+    destruct τ₂0 as [ | [s2 a2] [ | ? ? ]]; try discriminate.
+    repeat match goal with
+           | H : [_] = map _ [_] |- _ => simpl in H; inversion H; subst; clear H
+           end.
+    repeat match goal with
+           | H : ` _ = ` _ |- _ => apply rtype_fequal in H; subst
+           end.
+    destruct τ' as [ | [? ?] [ | [? ?] [ | ? ? ]]]; try discriminate.
+    destruct τ'0 as [ | [? ?] [ | [? ?] [ | ? ? ]]]; try discriminate.
+    simpl in H4, H5; inversion H4; inversion H5; subst.
+    repeat match goal with
+           | H : ` _ = ` _ |- _ => apply rtype_fequal in H; subst
+           end.
+    unfold tdot, edot in H7, H8; simpl in H7, H8.
+    inversion H7; inversion H8; subst.
+    split; assumption.
+  Qed.
+
+  Lemma tbool3_is_true_shared (b:binary_op) (f r n1 n2:nraenv_core) :
+    let t := bool3_template_r b f r (bool3_env_dot "s1#") (bool3_env_dot "s2#") in
+    (b = OpAnd \/ b = OpOr) ->
+    bool3_is_true (cNRAEnvAppEnv t (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop b (bool3_is_true n1) (bool3_is_true n2) ->
+    bool3_is_true (cNRAEnvAppEnv t (bool3_record n1 n2))
+    ⇒ cNRAEnvBinop b (bool3_is_true n1) (bool3_is_true n2).
+  Proof.
+    intros t Hb Heq; unfold t in *.
+    apply rewrites_typed_with_untyped; [exact Heq | ].
+    intros τc τenv τin τout Hty.
+    apply bool3_is_true_type_inv in Hty. destruct Hty as [τ Hty].
+    apply bool3_shared_type in Hty; trivial.
+    destruct Hty as [[τr Ho] [τ1 [τ2 [H1 H2]]]].
+    assert (τout = Bool) by (inversion Ho; apply rtype_fequal; assumption).
+    subst τout.
+    econstructor; [ | apply (bool3_is_true_type _ _ _ _ _ H1) | apply (bool3_is_true_type _ _ _ _ _ H2) ].
+    destruct Hb; subst; constructor.
+  Qed.
+
+  Lemma tbool3_is_false_shared (b b':binary_op) (f r n1 n2:nraenv_core) :
+    let t := bool3_template_r b f r (bool3_env_dot "s1#") (bool3_env_dot "s2#") in
+    (b = OpAnd \/ b = OpOr) -> (b' = OpAnd \/ b' = OpOr) ->
+    bool3_is_false (cNRAEnvAppEnv t (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop b' (bool3_is_false n1) (bool3_is_false n2) ->
+    bool3_is_false (cNRAEnvAppEnv t (bool3_record n1 n2))
+    ⇒ cNRAEnvBinop b' (bool3_is_false n1) (bool3_is_false n2).
+  Proof.
+    intros t Hb Hb' Heq; unfold t in *.
+    apply rewrites_typed_with_untyped; [exact Heq | ].
+    intros τc τenv τin τout Hty.
+    apply bool3_is_false_type_inv in Hty. destruct Hty as [Ho [τ Hty]].
+    subst τout.
+    apply bool3_shared_type in Hty; trivial.
+    destruct Hty as [_ [τ1 [τ2 [H1 H2]]]].
+    econstructor; [ | apply (bool3_is_false_type _ _ _ _ _ H1) | apply (bool3_is_false_type _ _ _ _ _ H2) ].
+    destruct Hb'; subst; constructor.
+  Qed.
+
   (* σ⟨ q ⟩(q₁ ⋃ q₂) ⇒ σ⟨ q ⟩(q₁) ⋃ σ⟨ q ⟩(q₂) *)
 
   Lemma tselect_union_distr (q₀ q₁ q₂: nraenv_core) :

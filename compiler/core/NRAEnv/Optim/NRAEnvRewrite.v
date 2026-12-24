@@ -2030,6 +2030,106 @@ Section ROptimEnv.
     match goal with |- context [unudbool ?d] => destruct (unudbool d) end; simpl; trivial.
   Qed.
 
+  (* The shared form that bool3_share gives to a template:
+       t ◯ₑ ([s1#: n1] ⊕ [s2#: n2])
+     where t is the template with operands Env.s1# and Env.s2#. *)
+
+  Definition bool3_env_dot (s:string) : nraenv_core :=
+    cNRAEnvUnop (OpDot s) cNRAEnvEnv.
+  Definition bool3_record (n1 n2:nraenv_core) : nraenv_core :=
+    cNRAEnvBinop OpRecConcat
+                 (cNRAEnvUnop (OpRec "s1#") n1)
+                 (cNRAEnvUnop (OpRec "s2#") n2).
+
+  (* A test (is true, is false) that holds for t on Env.s1# and Env.s2#
+     holds for the shared form on n1 and n2.  There is no condition on n1
+     and n2: both sides run them on the same input and environment. *)
+  Lemma bool3_shared_either (b:binary_op) (l r t n1 n2:nraenv_core) :
+    nraenv_core_ignores_env l -> nraenv_core_ignores_env r ->
+    cNRAEnvApp (cNRAEnvEither l r) t
+    ≡ₑ cNRAEnvBinop b
+         (cNRAEnvApp (cNRAEnvEither l r) (bool3_env_dot "s1#"))
+         (cNRAEnvApp (cNRAEnvEither l r) (bool3_env_dot "s2#")) ->
+    cNRAEnvApp (cNRAEnvEither l r) (cNRAEnvAppEnv t (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop b
+         (cNRAEnvApp (cNRAEnvEither l r) n1)
+         (cNRAEnvApp (cNRAEnvEither l r) n2).
+  Proof.
+    intros Hl Hr Ht.
+    unfold nraenv_core_eq in *; intros h c dn_c env dn_env x dn_x.
+    specialize (Ht h c dn_c).
+    simpl in *.
+    case_eq (nraenv_core_eval h c n1 env x); [intros a1 E1 | intros _]; simpl; trivial.
+    case_eq (nraenv_core_eval h c n2 env x); [intros a2 E2 | intros _]; simpl.
+    2: { match goal with |- _ = olift2 _ ?o None => destruct o; reflexivity end. }
+    assert (dn_a1: data_normalized h a1) by (eapply nraenv_core_eval_normalized; eauto).
+    assert (dn_a2: data_normalized h a2) by (eapply nraenv_core_eval_normalized; eauto).
+    assert (Hl': forall e y, nraenv_core_eval h c l e y = nraenv_core_eval h c l env y)
+      by (intros; apply (nraenv_core_ignores_env_swap l); auto).
+    assert (Hr': forall e y, nraenv_core_eval h c r e y = nraenv_core_eval h c r env y)
+      by (intros; apply (nraenv_core_ignores_env_swap r); auto).
+    match goal with
+    | |- context [nraenv_core_eval h c t ?e x] => set (env' := e)
+    end.
+    assert (dn': data_normalized h env') by (repeat constructor; assumption).
+    specialize (Ht env' dn' x dn_x).
+    transitivity
+      (olift (fun d => match d with
+                       | dleft d1 => nraenv_core_eval h c l env' d1
+                       | dright d2 => nraenv_core_eval h c r env' d2
+                       | _ => None
+                       end) (nraenv_core_eval h c t env' x)).
+    - destruct (nraenv_core_eval h c t env' x) as [d | ]; simpl; trivial.
+      destruct d; simpl; trivial; symmetry; auto.
+    - rewrite Ht. unfold env'; simpl.
+      f_equal; destruct a1; try reflexivity; destruct a2; try reflexivity;
+        simpl; rewrite ?(Hl' (drec _)), ?(Hr' (drec _)); reflexivity.
+  Qed.
+
+  Lemma bool3_is_true_and_shared (r n1 n2:nraenv_core) :
+    bool3_is_true (cNRAEnvAppEnv
+                     (bool3_template_r OpAnd (cNRAEnvUnop OpNeg cNRAEnvID) r
+                                       (bool3_env_dot "s1#") (bool3_env_dot "s2#"))
+                     (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop OpAnd (bool3_is_true n1) (bool3_is_true n2).
+  Proof.
+    apply bool3_shared_either; try exact I.
+    apply bool3_is_true_and; exact I.
+  Qed.
+
+  Lemma bool3_is_true_or_shared (r n1 n2:nraenv_core) :
+    bool3_is_true (cNRAEnvAppEnv
+                     (bool3_template_r OpOr cNRAEnvID r
+                                       (bool3_env_dot "s1#") (bool3_env_dot "s2#"))
+                     (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop OpOr (bool3_is_true n1) (bool3_is_true n2).
+  Proof.
+    apply bool3_shared_either; try exact I.
+    apply bool3_is_true_or; exact I.
+  Qed.
+
+  Lemma bool3_is_false_and_shared (r n1 n2:nraenv_core) :
+    bool3_is_false (cNRAEnvAppEnv
+                      (bool3_template_r OpAnd (cNRAEnvUnop OpNeg cNRAEnvID) r
+                                        (bool3_env_dot "s1#") (bool3_env_dot "s2#"))
+                      (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop OpOr (bool3_is_false n1) (bool3_is_false n2).
+  Proof.
+    apply bool3_shared_either; try exact I.
+    apply bool3_is_false_and; exact I.
+  Qed.
+
+  Lemma bool3_is_false_or_shared (r n1 n2:nraenv_core) :
+    bool3_is_false (cNRAEnvAppEnv
+                      (bool3_template_r OpOr cNRAEnvID r
+                                        (bool3_env_dot "s1#") (bool3_env_dot "s2#"))
+                      (bool3_record n1 n2))
+    ≡ₑ cNRAEnvBinop OpAnd (bool3_is_false n1) (bool3_is_false n2).
+  Proof.
+    apply bool3_shared_either; try exact I.
+    apply bool3_is_false_or; exact I.
+  Qed.
+
   (** Some optimizations are best seen through outlining -- the 
        opposite of inlining.  This allows sharing of common sub-expressions.
        To enable this, we first define the "last" part of a computation.
