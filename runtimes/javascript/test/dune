@@ -9,3 +9,8 @@
 
 (rule
  (with-stdout-to cases.jsonl (run ./gen.exe)))
+
+(alias
+ (name runtest)
+ (deps (source_tree ../lib) (source_tree ../runtime))
+ (action (run node %{dep:check.js} %{dep:cases.jsonl})))
