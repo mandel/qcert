@@ -173,6 +173,7 @@ MODULES = \
 	NRAEnv/Lang/NRAEnvIgnore \
 	NRAEnv/Typing/TNRAEnv \
 	NRAEnv/Typing/TNRAEnvEq \
+	NRAEnv/Typing/TNRAEnvCheck \
 	NRAEnv/NRAEnvRuntime \
 	NRAEnv/NRAEnvTypes \
 	NRAEnv/NRAEnvSystem \
