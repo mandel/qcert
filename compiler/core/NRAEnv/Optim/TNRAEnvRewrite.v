@@ -3301,6 +3301,182 @@ Section TNRAEnvRewrite.
       all: inversion H14; subst; inversion H19.
   Qed.
 
+  Local Ltac bool3_inversion :=
+    repeat match goal with
+           | H : nraenv_core_type _ ?op _ _ _ |- _ =>
+             lazymatch op with
+             | cNRAEnvEither _ _ => inversion H; subst; clear H
+             | cNRAEnvApp _ _ => inversion H; subst; clear H
+             | cNRAEnvUnop _ _ => inversion H; subst; clear H
+             | cNRAEnvBinop _ _ _ => inversion H; subst; clear H
+             | cNRAEnvConst _ => inversion H; subst; clear H
+             | cNRAEnvID => inversion H; subst; clear H
+             end
+           end.
+
+  (* A typed AND/OR template has type Either Bool _ (the left branch is the
+     result of b), and so do its operands (they are under b). *)
+  Lemma bool3_template_r_type (b:binary_op) (f r n1 n2:nraenv_core) τc τenv τin τout :
+    (b = OpAnd \/ b = OpOr) ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_template_r b f r n1 n2 ▷ τin >=> τout ⊣ τc;τenv ->
+    (exists τr, τout = Either Bool τr) /\
+    exists τ1 τ2, n1 ▷ τin >=> Either Bool τ1 ⊣ τc;τenv
+                  /\ n2 ▷ τin >=> Either Bool τ2 ⊣ τc;τenv.
+  Proof.
+    intros Hb Hn1 Hn2 Hty.
+    unfold bool3_template_r in Hty.
+    inversion Hty; subst; clear Hty.
+    destruct Hb; subst; bool3_inversion;
+    match goal with
+    | H : binary_op_type OpAnd _ _ _ |- _ => inversion H; subst
+    | H : binary_op_type OpOr _ _ _ |- _ => inversion H; subst
+    end;
+    match goal with
+    | H : unary_op_type OpLeft _ _ |- _ => inversion H; subst
+    end;
+    (split; [ eexists; reflexivity | ]);
+    match goal with
+    | H1 : ?x1 ▷ _ >=> Either Bool ?a ⊣ _;_, H2 : ?x2 ▷ Bool >=> Either Bool ?c ⊣ _;_ |- _ =>
+      exists a, c; split;
+        [ exact (tnraenv_core_ignores_id_swap x1 Hn1 _ _ _ _ _ H1)
+        | exact (tnraenv_core_ignores_id_swap x2 Hn2 _ _ _ _ _ H2) ]
+    end.
+  Qed.
+
+  Lemma bool3_not_type (n:nraenv_core) τc τenv τin τout :
+    bool3_not n ▷ τin >=> τout ⊣ τc;τenv ->
+    (exists τr, τout = Either Bool τr) /\
+    exists τ, n ▷ τin >=> Either Bool τ ⊣ τc;τenv.
+  Proof.
+    unfold bool3_not; intros Hty.
+    bool3_inversion.
+    match goal with
+    | H : unary_op_type OpNeg _ _ |- _ => inversion H; subst
+    end.
+    match goal with
+    | H : unary_op_type OpLeft _ _ |- _ => inversion H; subst
+    end.
+    split; eauto.
+  Qed.
+
+  Lemma bool3_is_true_type_inv (p:nraenv_core) τc τenv τin τout :
+    bool3_is_true p ▷ τin >=> τout ⊣ τc;τenv ->
+    exists τ, p ▷ τin >=> Either τout τ ⊣ τc;τenv.
+  Proof.
+    unfold bool3_is_true; intros Hty.
+    bool3_inversion.
+    eauto.
+  Qed.
+
+  Lemma bool3_is_false_type_inv (p:nraenv_core) τc τenv τin τout :
+    bool3_is_false p ▷ τin >=> τout ⊣ τc;τenv ->
+    τout = Bool /\ exists τ, p ▷ τin >=> Either Bool τ ⊣ τc;τenv.
+  Proof.
+    unfold bool3_is_false; intros Hty.
+    bool3_inversion.
+    match goal with
+    | H : unary_op_type OpNeg _ _ |- _ => inversion H; subst
+    end.
+    eauto.
+  Qed.
+
+  Lemma bool3_const_false_type τc τenv τin :
+    cNRAEnvConst (dbool false) ▷ τin >=> Bool ⊣ τc;τenv.
+  Proof.
+    econstructor. simpl. repeat constructor.
+  Qed.
+
+  Lemma bool3_is_true_type (p:nraenv_core) τc τenv τin τ :
+    p ▷ τin >=> Either Bool τ ⊣ τc;τenv -> bool3_is_true p ▷ τin >=> Bool ⊣ τc;τenv.
+  Proof.
+    intros H. unfold bool3_is_true.
+    econstructor; [ exact H | ].
+    econstructor; [ econstructor | apply bool3_const_false_type ].
+  Qed.
+
+  Lemma bool3_is_false_type (p:nraenv_core) τc τenv τin τ :
+    p ▷ τin >=> Either Bool τ ⊣ τc;τenv -> bool3_is_false p ▷ τin >=> Bool ⊣ τc;τenv.
+  Proof.
+    intros H. unfold bool3_is_false.
+    econstructor; [ exact H | ].
+    econstructor; [ | apply bool3_const_false_type ].
+    econstructor; [ econstructor | econstructor ].
+  Qed.
+
+  (* The typed versions of the laws of NRAEnvRewrite.v.  Unlike
+     tbool3_share_arrow they are not vacuous: they hold for every r, and
+     with r = false the template is typable. *)
+
+  Lemma tbool3_is_true_template (b:binary_op) (f r n1 n2:nraenv_core) :
+    (b = OpAnd \/ b = OpOr) ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_is_true (bool3_template_r b f r n1 n2) ≡ₑ cNRAEnvBinop b (bool3_is_true n1) (bool3_is_true n2) ->
+    bool3_is_true (bool3_template_r b f r n1 n2) ⇒ cNRAEnvBinop b (bool3_is_true n1) (bool3_is_true n2).
+  Proof.
+    intros Hb Hn1 Hn2 Heq.
+    apply rewrites_typed_with_untyped; [exact Heq | ].
+    intros τc τenv τin τout Hty.
+    apply bool3_is_true_type_inv in Hty. destruct Hty as [τ Hty].
+    apply bool3_template_r_type in Hty; trivial.
+    destruct Hty as [[τr Ho] [τ1 [τ2 [H1 H2]]]].
+    assert (τout = Bool) by (inversion Ho; apply rtype_fequal; assumption).
+    subst τout.
+    econstructor; [ | apply (bool3_is_true_type _ _ _ _ _ H1) | apply (bool3_is_true_type _ _ _ _ _ H2) ].
+    destruct Hb; subst; constructor.
+  Qed.
+
+  Lemma tbool3_is_false_template (b b':binary_op) (f r n1 n2:nraenv_core) :
+    (b = OpAnd \/ b = OpOr) -> (b' = OpAnd \/ b' = OpOr) ->
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_is_false (bool3_template_r b f r n1 n2) ≡ₑ cNRAEnvBinop b' (bool3_is_false n1) (bool3_is_false n2) ->
+    bool3_is_false (bool3_template_r b f r n1 n2) ⇒ cNRAEnvBinop b' (bool3_is_false n1) (bool3_is_false n2).
+  Proof.
+    intros Hb Hb' Hn1 Hn2 Heq.
+    apply rewrites_typed_with_untyped; [exact Heq | ].
+    intros τc τenv τin τout Hty.
+    apply bool3_is_false_type_inv in Hty. destruct Hty as [Ho [τ Hty]].
+    subst τout.
+    apply bool3_template_r_type in Hty; trivial.
+    destruct Hty as [_ [τ1 [τ2 [H1 H2]]]].
+    econstructor; [ | apply (bool3_is_false_type _ _ _ _ _ H1) | apply (bool3_is_false_type _ _ _ _ _ H2) ].
+    destruct Hb'; subst; constructor.
+  Qed.
+
+  (* is true of NOT is is false *)
+  Lemma tbool3_is_true_not (n:nraenv_core) :
+    bool3_is_true (bool3_not n) ⇒ bool3_is_false n.
+  Proof.
+    apply rewrites_typed_with_untyped; [apply bool3_is_true_not | ].
+    intros τc τenv τin τout Hty.
+    apply bool3_is_true_type_inv in Hty. destruct Hty as [τ Hty].
+    apply bool3_not_type in Hty.
+    destruct Hty as [[τr Ho] [τ1 H1]].
+    assert (τout = Bool) by (inversion Ho; apply rtype_fequal; assumption).
+    subst τout.
+    exact (bool3_is_false_type _ _ _ _ _ H1).
+  Qed.
+
+  (* Only typed: an untyped operand could be left of a non-boolean, on which
+     the two sides differ. *)
+  Lemma tbool3_is_false_not (n:nraenv_core) :
+    bool3_is_false (bool3_not n) ⇒ bool3_is_true n.
+  Proof.
+    unfold tnraenv_core_rewrites_to; intros τc τenv τin τout Hty.
+    apply bool3_is_false_type_inv in Hty. destruct Hty as [Ho [τ Hty]].
+    subst τout.
+    apply bool3_not_type in Hty.
+    destruct Hty as [_ [τ1 H1]].
+    split; [ exact (bool3_is_true_type _ _ _ _ _ H1) | ].
+    intros x c env dt_x dt_c dt_env.
+    unfold bool3_is_true, bool3_is_false, bool3_not; simpl.
+    destruct (typed_nraenv_core_yields_typed_data _ _ _ _ dt_c dt_env dt_x H1) as [d [eq dt]].
+    rewrite eq.
+    destruct (data_type_Either_inv dt) as [[y [e dy]] | [y [e dy]]]; subst d; simpl; trivial.
+    destruct (data_type_Bool_inv dy) as [bb e]; subst y; simpl; unfold unudbool; simpl.
+    rewrite Bool.negb_involutive; reflexivity.
+  Qed.
+
   (* σ⟨ q ⟩(q₁ ⋃ q₂) ⇒ σ⟨ q ⟩(q₁) ⋃ σ⟨ q ⟩(q₂) *)
 
   Lemma tselect_union_distr (q₀ q₁ q₂: nraenv_core) :

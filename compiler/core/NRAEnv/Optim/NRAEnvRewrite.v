@@ -1909,6 +1909,127 @@ Section ROptimEnv.
   all: apply OL; intros y; destruct y; try reflexivity; first [exact (eq_sym (Ed1 _ _)) | exact (eq_sym (Ed2 _ _))].
   Qed.
 
+  (* SQLToNRACert keeps a row when its condition, a three-valued value
+     left(bool) or right(unit), is true.  When the condition is one of its
+     AND, OR or NOT templates, that question is a two-valued AND or OR of
+     questions on the operands.
+
+     bool3_template_r b f r n1 n2 is bool3_template with the same branches
+     for the AND and OR of SQL, and with any r in place of Right ID: r is
+     only evaluated where n2 is not a left value, inside a branch where it
+     is known to be one.  The template of SQLToNRACert (r = Right ID) is not
+     typable, but the one with r = false is. *)
+
+  Definition bool3_template_r
+             (b:binary_op) (f r n1 n2:nraenv_core) : nraenv_core :=
+    cNRAEnvApp
+      (cNRAEnvEither
+         (cNRAEnvApp
+            (cNRAEnvEither
+               (cNRAEnvApp
+                  (cNRAEnvEither
+                     (cNRAEnvUnop OpLeft
+                                  (cNRAEnvBinop b cNRAEnvID
+                                                (cNRAEnvApp (cNRAEnvEither cNRAEnvID r) n2)))
+                     (cNRAEnvUnop OpRight cNRAEnvID))
+                  n1)
+               (cNRAEnvApp
+                  (cNRAEnvEither cNRAEnvID (cNRAEnvConst (dright dunit)))
+                  (cNRAEnvBinop OpBagNth
+                                (cNRAEnvSelect (cNRAEnvEither f (cNRAEnvConst (dbool false))) (cNRAEnvUnop OpBag n1))
+                                (cNRAEnvConst (dnat Z0)))))
+            n2)
+         (cNRAEnvApp
+            (cNRAEnvEither
+               (cNRAEnvApp
+                  (cNRAEnvEither cNRAEnvID (cNRAEnvConst (dright dunit)))
+                  (cNRAEnvBinop OpBagNth
+                                (cNRAEnvSelect (cNRAEnvEither f (cNRAEnvConst (dbool false))) (cNRAEnvUnop OpBag n2))
+                                (cNRAEnvConst (dnat Z0))))
+               (cNRAEnvConst (dright dunit)))
+            n2))
+      n1.
+
+  (* is true, is false, and SQL's NOT *)
+
+  Definition bool3_is_true (p:nraenv_core) : nraenv_core :=
+    cNRAEnvApp (cNRAEnvEither cNRAEnvID (cNRAEnvConst (dbool false))) p.
+  Definition bool3_is_false (p:nraenv_core) : nraenv_core :=
+    cNRAEnvApp (cNRAEnvEither (cNRAEnvUnop OpNeg cNRAEnvID) (cNRAEnvConst (dbool false))) p.
+  Definition bool3_not (n:nraenv_core) : nraenv_core :=
+    cNRAEnvApp (cNRAEnvEither (cNRAEnvUnop OpLeft (cNRAEnvUnop OpNeg cNRAEnvID))
+                              (cNRAEnvConst (dright dunit))) n.
+
+  Local Ltac bool3_solve n1 n2 Hn1 Hn2 :=
+    unfold nraenv_core_eq; intros h c dn_c env dn_env x dn_x;
+    assert (E1: exists v1, forall y, nraenv_core_eval h c n1 env y = v1)
+      by (exists (nraenv_core_eval h c n1 env x); intros; apply nraenv_core_ignores_id_swap; auto);
+    assert (E2: exists v2, forall y, nraenv_core_eval h c n2 env y = v2)
+      by (exists (nraenv_core_eval h c n2 env x); intros; apply nraenv_core_ignores_id_swap; auto);
+    destruct E1 as [v1 E1]; destruct E2 as [v2 E2];
+    unfold bool3_template_r, bool3_is_true, bool3_is_false; simpl;
+    rewrite ?E1, ?E2;
+    destruct v1 as [a1 | ]; simpl; try reflexivity;
+    destruct a1 as [ | | | | | | | a1 | a1 | | ]; simpl; rewrite ?E1, ?E2; simpl; try reflexivity;
+    destruct v2 as [a2 | ]; simpl; try reflexivity;
+    repeat (first [ rewrite E1 | rewrite E2 | progress simpl
+                  | progress unfold unbdbool, unudbool
+                  | match goal with
+                    | |- context [negb ?b] => is_var b; destruct b
+                    end
+                  | match goal with
+                    | |- context [match ?d with _ => _ end] => is_var d; destruct d
+                    end ]);
+    try reflexivity.
+
+  (* The four laws below are untyped: they hold for every value and every
+     failure of the operands, as long as these ignore ID. *)
+
+  Lemma bool3_is_true_and (r n1 n2:nraenv_core) :
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_is_true (bool3_template_r OpAnd (cNRAEnvUnop OpNeg cNRAEnvID) r n1 n2)
+    ≡ₑ cNRAEnvBinop OpAnd (bool3_is_true n1) (bool3_is_true n2).
+  Proof.
+    intros Hn1 Hn2. bool3_solve n1 n2 Hn1 Hn2.
+  Qed.
+
+  Lemma bool3_is_true_or (r n1 n2:nraenv_core) :
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_is_true (bool3_template_r OpOr cNRAEnvID r n1 n2)
+    ≡ₑ cNRAEnvBinop OpOr (bool3_is_true n1) (bool3_is_true n2).
+  Proof.
+    intros Hn1 Hn2. bool3_solve n1 n2 Hn1 Hn2.
+  Qed.
+
+  Lemma bool3_is_false_and (r n1 n2:nraenv_core) :
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_is_false (bool3_template_r OpAnd (cNRAEnvUnop OpNeg cNRAEnvID) r n1 n2)
+    ≡ₑ cNRAEnvBinop OpOr (bool3_is_false n1) (bool3_is_false n2).
+  Proof.
+    intros Hn1 Hn2. bool3_solve n1 n2 Hn1 Hn2.
+  Qed.
+
+  Lemma bool3_is_false_or (r n1 n2:nraenv_core) :
+    nraenv_core_ignores_id n1 -> nraenv_core_ignores_id n2 ->
+    bool3_is_false (bool3_template_r OpOr cNRAEnvID r n1 n2)
+    ≡ₑ cNRAEnvBinop OpAnd (bool3_is_false n1) (bool3_is_false n2).
+  Proof.
+    intros Hn1 Hn2. bool3_solve n1 n2 Hn1 Hn2.
+  Qed.
+
+  (* NOT is true exactly when its operand is false.  The converse, is false
+     of NOT, needs the operand to be Boolean: see tbool3_is_false_not
+     (TNRAEnvRewrite.v). *)
+  Lemma bool3_is_true_not (n:nraenv_core) :
+    bool3_is_true (bool3_not n) ≡ₑ bool3_is_false n.
+  Proof.
+    unfold nraenv_core_eq; intros h c dn_c env dn_env x dn_x.
+    unfold bool3_is_true, bool3_is_false, bool3_not; simpl.
+    destruct (nraenv_core_eval h c n env x) as [a | ]; simpl; trivial.
+    destruct a; simpl; trivial.
+    match goal with |- context [unudbool ?d] => destruct (unudbool d) end; simpl; trivial.
+  Qed.
+
   (** Some optimizations are best seen through outlining -- the 
        opposite of inlining.  This allows sharing of common sub-expressions.
        To enable this, we first define the "last" part of a computation.

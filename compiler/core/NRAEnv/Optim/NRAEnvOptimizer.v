@@ -3149,6 +3149,117 @@ destruct p1; simpl; try reflexivity.
   Definition tbool3_share_step_correct {model:basic_model}
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
 
+  (* The shape of an expression accepted by nraenv_bool3_operands, stated
+     on the core algebra where the laws are. *)
+  Lemma nraenv_bool3_operands_some {fruntime:foreign_runtime}
+        (p:nraenv) (b:binary_op) (n1 n2:nraenv) :
+    nraenv_bool3_operands p = Some (b,n1,n2) ->
+    (exists r,
+        (b = OpAnd
+         /\ nraenv_to_nraenv_core p
+            = bool3_template_r OpAnd (cNRAEnvUnop OpNeg cNRAEnvID) r
+                               (nraenv_to_nraenv_core n1) (nraenv_to_nraenv_core n2))
+        \/ (b = OpOr
+            /\ nraenv_to_nraenv_core p
+               = bool3_template_r OpOr cNRAEnvID r
+                                  (nraenv_to_nraenv_core n1) (nraenv_to_nraenv_core n2)))
+    /\ nraenv_core_ignores_id (nraenv_to_nraenv_core n1)
+    /\ nraenv_core_ignores_id (nraenv_to_nraenv_core n2).
+  Proof.
+    intros H.
+    unfold nraenv_bool3_operands in H.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ =>
+             lazymatch type of t with
+             | bool => is_var t; destruct t; try discriminate H
+             | _ => destruct t; try discriminate H
+             end
+           end.
+    match type of H with
+    | (if ?c then _ else _) = Some _ => destruct c eqn:Hc; [|discriminate H]
+    end.
+    repeat match type of Hc with
+           | (_ && _)%bool = true =>
+             apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+           end.
+    assert (Heq: forall a a':nraenv, equiv_decb a a' = true -> a = a').
+    { intros a a' E. unfold equiv_decb in E.
+      destruct (equiv_dec a a') as [e|e]; [exact e|discriminate]. }
+    repeat match goal with
+           | E : equiv_decb _ _ = true |- _ => apply Heq in E; subst
+           end.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ => destruct t; try discriminate H
+           end.
+    all: inversion H; subst.
+    all: split;
+      [ eexists; first [ left; split; reflexivity | right; split; reflexivity ]
+      | split; apply nraenv_ignores_id_nraenv_core_eq; apply nraenv_ignores_id_eq; assumption ].
+  Qed.
+
+  Lemma nraenv_not3_operand_some {fruntime:foreign_runtime} (p n:nraenv) :
+    nraenv_not3_operand p = Some n ->
+    nraenv_to_nraenv_core p = bool3_not (nraenv_to_nraenv_core n).
+  Proof.
+    intros H.
+    unfold nraenv_not3_operand in H.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ => destruct t; try discriminate H
+           end.
+    inversion H; subst; reflexivity.
+  Qed.
+
+  Lemma tis_true_bool3_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tis_true_bool3_fun p.
+  Proof.
+    assert (Hrefl: forall q:nraenv, q ⇒ₓ q)
+      by (intros q; unfold tnraenv_rewrites_to; auto).
+    unfold tis_true_bool3_fun.
+    repeat match goal with
+           | |- tnraenv_rewrites_to _ (match ?t with _ => _ end) =>
+             lazymatch type of t with
+             | option _ => fail
+             | bool => is_var t; destruct t; try apply Hrefl
+             | _ => destruct t; try apply Hrefl
+             end
+           end.
+    (* is true, then is false *)
+    all: match goal with
+         | |- context [nraenv_bool3_operands ?q] =>
+           destruct (nraenv_bool3_operands q) as [[[b n1] n2] | ] eqn:Hop;
+             [ apply nraenv_bool3_operands_some in Hop;
+               destruct Hop as [[r [[Hb Hq]|[Hb Hq]]] [Hn1 Hn2]]; subst b
+             | destruct (nraenv_not3_operand q) as [n | ] eqn:Hnot;
+               [ apply nraenv_not3_operand_some in Hnot | apply Hrefl ] ]
+         end.
+    all: match goal with
+         | |- tnraenv_rewrites_to ?p1 ?p2 =>
+           change (tnraenv_core_rewrites_to (nraenv_to_nraenv_core p1) (nraenv_to_nraenv_core p2))
+         end;
+      cbn [nraenv_to_nraenv_core nraenv_is_true3 nraenv_is_false3];
+      first [ rewrite Hq | rewrite Hnot ].
+    - apply (tbool3_is_true_template OpAnd); auto.
+      apply bool3_is_true_and; assumption.
+    - apply (tbool3_is_true_template OpOr); auto.
+      apply bool3_is_true_or; assumption.
+    - apply tbool3_is_true_not.
+    - apply (tbool3_is_false_template OpAnd OpOr); auto.
+      apply bool3_is_false_and; assumption.
+    - apply (tbool3_is_false_template OpOr OpAnd); auto.
+      apply bool3_is_false_or; assumption.
+    - apply tbool3_is_false_not.
+  Qed.
+
+  Definition tis_true_bool3_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "is true/bool3" (* name *)
+         "Turns the truth test of SQL's three-valued AND, OR and NOT into tests of the operands" (* description *)
+         "tis_true_bool3_fun" (* lemma name *)
+         tis_true_bool3_fun (* lemma *).
+
+  Definition tis_true_bool3_step_correct {model:basic_model}
+    := mkOptimizerStepModel tis_true_bool3_step tis_true_bool3_fun_correctness.
+
 
   (* share/null-binop: the laws are null_binop_share (NRAEnvRewrite.v) and
      tnull_binop_share_arrow (TNRAEnvRewrite.v), see there for the
@@ -3331,6 +3442,7 @@ destruct p1; simpl; try reflexivity.
         ; tdup_elim_step
         ; tbool3_share_step
         ; tnull_binop_share_step
+        ; tis_true_bool3_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3433,6 +3545,7 @@ destruct p1; simpl; try reflexivity.
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
         ; tnull_binop_share_step_correct
+        ; tis_true_bool3_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
