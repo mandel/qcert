@@ -431,12 +431,16 @@ function bagLookupFilter(b, s, v) {
  * indexed stays true.  A caller of compiled code must therefore not modify an
  * input (the array, or the records in it) between two executions.
  */
-const bagIndexes = new WeakMap(); /* array -> field or bagElements -> index */
+/* array -> field or bagElements -> index, or null for an array that contains has
+ * tested once and that has no index */
+const bagIndexes = new WeakMap();
 const bagElements = Symbol('elements'); /* the index of contains, not a field */
 function bagFields(content) {
   let fields = bagIndexes.get(content);
-  if (fields === undefined) {
+  if (!fields) {
+    const tested = fields === null;
     fields = new Map();
+    if (tested) { fields.set(bagElements, null); }
     bagIndexes.set(content, fields);
   }
   return fields;
@@ -564,6 +568,10 @@ function bagLookup(b, s, v) {
 function contains(v, b) {
   const content = unboxColl(b);
   if (!Array.isArray(content)) {
+    return containsScan(v, b);
+  }
+  if (!bagIndexes.has(content)) {
+    bagIndexes.set(content, null); /* no Map for an array tested once */
     return containsScan(v, b);
   }
   const fields = bagFields(content);
