@@ -3045,6 +3045,126 @@ destruct p1; simpl; try reflexivity.
             | apply nraenv_ignores_env_nraenv_core_eq; apply nraenv_ignores_env_eq; assumption ].
   Qed.
 
+  (* is true/bool3: SQLToNRACert keeps a row when its condition, a
+     three-valued value left(bool) or right(unit), is true:
+     (Either ID (‵false)) ◯ p.  When p is one of its AND, OR and NOT
+     templates, that is a two-valued AND or OR of the same question on the
+     operands, and NOT asks whether its operand is false.  The template
+     mentions each operand three times and the result once, so doing this
+     first avoids building the three-valued condition at all.
+
+     The shared form that tbool3_share_fun gives to a template is
+     recognised too.  The step is meant to run after share/bool3: a
+     condition of n operands is a tree of a size exponential in n until
+     it is shared, and linear afterwards, so that running this step on
+     the raw plan would mean traversing the whole tree. *)
+
+  Definition nraenv_is_true3 {fruntime:foreign_runtime} (p:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dbool false))) p.
+
+  Definition nraenv_is_false3 {fruntime:foreign_runtime} (p:nraenv) : nraenv :=
+    NRAEnvApp (NRAEnvEither (NRAEnvUnop OpNeg NRAEnvID) (NRAEnvConst (dbool false))) p.
+
+  (* The operator and the operands of an AND/OR template.  r is the branch
+     taken when the second operand is null, in a place where it is known
+     not to be: any r will do. *)
+  Definition nraenv_bool3_operands {fruntime:foreign_runtime} (p:nraenv)
+    : option (binary_op * nraenv * nraenv) :=
+    match p with
+    | NRAEnvApp
+        (NRAEnvEither
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither
+                       (NRAEnvUnop OpLeft
+                                   (NRAEnvBinop b NRAEnvID
+                                                (NRAEnvApp (NRAEnvEither NRAEnvID r) n2a)))
+                       (NRAEnvUnop OpRight NRAEnvID))
+                    n1a)
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID (NRAEnvConst (dright dunit)))
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f1 (NRAEnvConst (dbool false)))
+                                               (NRAEnvUnop OpBag n1b))
+                                 (NRAEnvConst (dnat Z0)))))
+              n2b)
+           (NRAEnvApp
+              (NRAEnvEither
+                 (NRAEnvApp
+                    (NRAEnvEither NRAEnvID (NRAEnvConst (dright dunit)))
+                    (NRAEnvBinop OpBagNth
+                                 (NRAEnvSelect (NRAEnvEither f2 (NRAEnvConst (dbool false)))
+                                               (NRAEnvUnop OpBag n2c))
+                                 (NRAEnvConst (dnat Z0))))
+                 (NRAEnvConst (dright dunit)))
+              n2d))
+        n1c =>
+      if (equiv_decb n1a n1b && equiv_decb n1a n1c
+          && equiv_decb n2a n2b && equiv_decb n2a n2c && equiv_decb n2a n2d
+          && equiv_decb f1 f2
+          && nraenv_ignores_id_fun n1a && nraenv_ignores_id_fun n2a)%bool
+      then match b, f1 with
+           | OpAnd, NRAEnvUnop OpNeg NRAEnvID => Some (OpAnd, n1a, n2a)
+           | OpOr, NRAEnvID => Some (OpOr, n1a, n2a)
+           | _, _ => None
+           end
+      else None
+    | _ => None
+    end.
+
+  (* The same, also for the shared form that tbool3_share_fun gives to a
+     template: the operands are then those bound in the record. *)
+  Definition nraenv_bool3_any_operands {fruntime:foreign_runtime} (p:nraenv)
+    : option (binary_op * nraenv * nraenv) :=
+    match p with
+    | NRAEnvAppEnv t (NRAEnvBinop OpRecConcat
+                                  (NRAEnvUnop (OpRec s1) n1)
+                                  (NRAEnvUnop (OpRec s2) n2)) =>
+      if (equiv_decb s1 "s1#" && equiv_decb s2 "s2#")%bool
+      then match nraenv_bool3_operands t with
+           | Some (b, NRAEnvUnop (OpDot d1) NRAEnvEnv, NRAEnvUnop (OpDot d2) NRAEnvEnv) =>
+             if (equiv_decb d1 "s1#" && equiv_decb d2 "s2#")%bool
+             then Some (b,n1,n2)
+             else None
+           | _ => None
+           end
+      else None
+    | _ => nraenv_bool3_operands p
+    end.
+
+  Definition nraenv_not3_operand {fruntime:foreign_runtime} (p:nraenv) : option nraenv :=
+    match p with
+    | NRAEnvApp (NRAEnvEither (NRAEnvUnop OpLeft (NRAEnvUnop OpNeg NRAEnvID))
+                              (NRAEnvConst (dright dunit))) n => Some n
+    | _ => None
+    end.
+
+  Definition tis_true_bool3_fun {fruntime:foreign_runtime} (p:nraenv) :=
+    match p with
+    | NRAEnvApp (NRAEnvEither NRAEnvID (NRAEnvConst (dbool false))) q =>
+      match nraenv_bool3_any_operands q with
+      | Some (b,n1,n2) => NRAEnvBinop b (nraenv_is_true3 n1) (nraenv_is_true3 n2)
+      | None =>
+        match nraenv_not3_operand q with
+        | Some n => nraenv_is_false3 n
+        | None => p
+        end
+      end
+    | NRAEnvApp (NRAEnvEither (NRAEnvUnop OpNeg NRAEnvID) (NRAEnvConst (dbool false))) q =>
+      match nraenv_bool3_any_operands q with
+      | Some (OpAnd,n1,n2) => NRAEnvBinop OpOr (nraenv_is_false3 n1) (nraenv_is_false3 n2)
+      | Some (OpOr,n1,n2) => NRAEnvBinop OpAnd (nraenv_is_false3 n1) (nraenv_is_false3 n2)
+      | Some _ => p
+      | None =>
+        match nraenv_not3_operand q with
+        | Some n => nraenv_is_true3 n
+        | None => p
+        end
+      end
+    | _ => p
+    end.
+
   Definition tbool3_share_step {fruntime:foreign_runtime}
     := mkOptimizerStep
          "share/bool3" (* name *)
@@ -3054,6 +3174,180 @@ destruct p1; simpl; try reflexivity.
 
   Definition tbool3_share_step_correct {model:basic_model}
     := mkOptimizerStepModel tbool3_share_step tbool3_share_fun_correctness.
+
+  (* The shape of an expression accepted by nraenv_bool3_operands, stated
+     on the core algebra where the laws are. *)
+  Lemma nraenv_bool3_operands_some {fruntime:foreign_runtime}
+        (p:nraenv) (b:binary_op) (n1 n2:nraenv) :
+    nraenv_bool3_operands p = Some (b,n1,n2) ->
+    (exists r,
+        (b = OpAnd
+         /\ nraenv_to_nraenv_core p
+            = bool3_template_r OpAnd (cNRAEnvUnop OpNeg cNRAEnvID) r
+                               (nraenv_to_nraenv_core n1) (nraenv_to_nraenv_core n2))
+        \/ (b = OpOr
+            /\ nraenv_to_nraenv_core p
+               = bool3_template_r OpOr cNRAEnvID r
+                                  (nraenv_to_nraenv_core n1) (nraenv_to_nraenv_core n2)))
+    /\ nraenv_core_ignores_id (nraenv_to_nraenv_core n1)
+    /\ nraenv_core_ignores_id (nraenv_to_nraenv_core n2).
+  Proof.
+    intros H.
+    unfold nraenv_bool3_operands in H.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ =>
+             lazymatch type of t with
+             | bool => is_var t; destruct t; try discriminate H
+             | _ => destruct t; try discriminate H
+             end
+           end.
+    match type of H with
+    | (if ?c then _ else _) = Some _ => destruct c eqn:Hc; [|discriminate H]
+    end.
+    repeat match type of Hc with
+           | (_ && _)%bool = true =>
+             apply andb_prop in Hc; let Hx := fresh "Hx" in destruct Hc as [Hc Hx]
+           end.
+    assert (Heq: forall a a':nraenv, equiv_decb a a' = true -> a = a').
+    { intros a a' E. unfold equiv_decb in E.
+      destruct (equiv_dec a a') as [e|e]; [exact e|discriminate]. }
+    repeat match goal with
+           | E : equiv_decb _ _ = true |- _ => apply Heq in E; subst
+           end.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ => destruct t; try discriminate H
+           end.
+    all: inversion H; subst.
+    all: split;
+      [ eexists; first [ left; split; reflexivity | right; split; reflexivity ]
+      | split; apply nraenv_ignores_id_nraenv_core_eq; apply nraenv_ignores_id_eq; assumption ].
+  Qed.
+
+  Lemma nraenv_bool3_any_operands_some {fruntime:foreign_runtime}
+        (p:nraenv) (b:binary_op) (n1 n2:nraenv) :
+    nraenv_bool3_any_operands p = Some (b,n1,n2) ->
+    nraenv_bool3_operands p = Some (b,n1,n2)
+    \/ (exists t,
+           nraenv_bool3_operands t
+           = Some (b, NRAEnvUnop (OpDot "s1#") NRAEnvEnv, NRAEnvUnop (OpDot "s2#") NRAEnvEnv)
+           /\ nraenv_to_nraenv_core p
+              = cNRAEnvAppEnv (nraenv_to_nraenv_core t)
+                              (bool3_record (nraenv_to_nraenv_core n1)
+                                            (nraenv_to_nraenv_core n2))).
+  Proof.
+    intros H.
+    unfold nraenv_bool3_any_operands in H.
+    destruct p; try (left; exact H).
+    right.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ =>
+             lazymatch type of t with
+             | bool => fail
+             | option _ => fail
+             | _ => destruct t; try discriminate H
+             end
+           end.
+    match type of H with
+    | (if ?c then _ else _) = Some _ => destruct c eqn:Hc; [|discriminate H]
+    end.
+    match type of H with
+    | context [nraenv_bool3_operands ?t] =>
+      destruct (nraenv_bool3_operands t) as [[[b' d1] d2] | ] eqn:Ht; [|discriminate H]
+    end.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ =>
+             lazymatch type of t with
+             | bool => fail
+             | _ => destruct t; try discriminate H
+             end
+           end.
+    match type of H with
+    | (if ?c then _ else _) = Some _ => destruct c eqn:Hd; [|discriminate H]
+    end.
+    apply andb_prop in Hc; destruct Hc as [Hs1 Hs2].
+    apply andb_prop in Hd; destruct Hd as [Hd1 Hd2].
+    assert (Heq: forall a a':string, equiv_decb a a' = true -> a = a').
+    { intros a a' E. unfold equiv_decb in E.
+      destruct (equiv_dec a a') as [e|e]; [exact e|discriminate]. }
+    apply Heq in Hs1; apply Heq in Hs2; apply Heq in Hd1; apply Heq in Hd2; subst.
+    inversion H; subst.
+    eexists; split; [exact Ht | reflexivity].
+  Qed.
+
+  Lemma nraenv_not3_operand_some {fruntime:foreign_runtime} (p n:nraenv) :
+    nraenv_not3_operand p = Some n ->
+    nraenv_to_nraenv_core p = bool3_not (nraenv_to_nraenv_core n).
+  Proof.
+    intros H.
+    unfold nraenv_not3_operand in H.
+    repeat match type of H with
+           | (match ?t with _ => _ end) = Some _ => destruct t; try discriminate H
+           end.
+    inversion H; subst; reflexivity.
+  Qed.
+
+  Lemma tis_true_bool3_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tis_true_bool3_fun p.
+  Proof.
+    assert (Hrefl: forall q:nraenv, q ⇒ₓ q)
+      by (intros q; unfold tnraenv_rewrites_to; auto).
+    unfold tis_true_bool3_fun.
+    repeat match goal with
+           | |- tnraenv_rewrites_to _ (match ?t with _ => _ end) =>
+             lazymatch type of t with
+             | option _ => fail
+             | bool => is_var t; destruct t; try apply Hrefl
+             | _ => destruct t; try apply Hrefl
+             end
+           end.
+    (* is true, then is false *)
+    all: match goal with
+         | |- context [nraenv_bool3_any_operands ?q] =>
+           destruct (nraenv_bool3_any_operands q) as [[[b n1] n2] | ] eqn:Hop;
+             [ apply nraenv_bool3_any_operands_some in Hop;
+               destruct Hop as [Hop|[t [Hop Hp]]];
+               apply nraenv_bool3_operands_some in Hop;
+               destruct Hop as [[r [[Hb Hq]|[Hb Hq]]] [Hn1 Hn2]]; subst b
+             | destruct (nraenv_not3_operand q) as [n | ] eqn:Hnot;
+               [ apply nraenv_not3_operand_some in Hnot | apply Hrefl ] ]
+         end.
+    all: match goal with
+         | |- tnraenv_rewrites_to ?p1 ?p2 =>
+           change (tnraenv_core_rewrites_to (nraenv_to_nraenv_core p1) (nraenv_to_nraenv_core p2))
+         end;
+      cbn [nraenv_to_nraenv_core nraenv_is_true3 nraenv_is_false3];
+      first [ rewrite Hp; rewrite Hq | rewrite Hq | rewrite Hnot ].
+    (* is true: AND, OR (direct), AND, OR (shared), NOT *)
+    - apply (tbool3_is_true_template OpAnd); auto.
+      apply bool3_is_true_and; assumption.
+    - apply (tbool3_is_true_template OpOr); auto.
+      apply bool3_is_true_or; assumption.
+    - apply (tbool3_is_true_shared OpAnd); auto.
+      apply bool3_is_true_and_shared.
+    - apply (tbool3_is_true_shared OpOr); auto.
+      apply bool3_is_true_or_shared.
+    - apply tbool3_is_true_not.
+    (* is false *)
+    - apply (tbool3_is_false_template OpAnd OpOr); auto.
+      apply bool3_is_false_and; assumption.
+    - apply (tbool3_is_false_template OpOr OpAnd); auto.
+      apply bool3_is_false_or; assumption.
+    - apply (tbool3_is_false_shared OpAnd OpOr); auto.
+      apply bool3_is_false_and_shared.
+    - apply (tbool3_is_false_shared OpOr OpAnd); auto.
+      apply bool3_is_false_or_shared.
+    - apply tbool3_is_false_not.
+  Qed.
+
+  Definition tis_true_bool3_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "is true/bool3" (* name *)
+         "Turns the truth test of SQL's three-valued AND, OR and NOT into tests of the operands" (* description *)
+         "tis_true_bool3_fun" (* lemma name *)
+         tis_true_bool3_fun (* lemma *).
+
+  Definition tis_true_bool3_step_correct {model:basic_model}
+    := mkOptimizerStepModel tis_true_bool3_step tis_true_bool3_fun_correctness.
 
 
   (* share/null-binop: the laws are null_binop_share (NRAEnvRewrite.v) and
@@ -3237,6 +3531,7 @@ destruct p1; simpl; try reflexivity.
         ; tdup_elim_step
         ; tbool3_share_step
         ; tnull_binop_share_step
+        ; tis_true_bool3_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3339,6 +3634,7 @@ destruct p1; simpl; try reflexivity.
         ; tdup_elim_step_correct
         ; tbool3_share_step_correct
         ; tnull_binop_share_step_correct
+        ; tis_true_bool3_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}
@@ -3587,6 +3883,7 @@ destruct p1; simpl; try reflexivity.
 
     Definition default_nraenv_optim_phases {fruntime:foreign_runtime} :=
       ("[nraenv] share"%string,[optim_step_name tbool3_share_step; optim_step_name tnull_binop_share_step],5)
+        :: ("[nraenv] is true"%string,[optim_step_name tis_true_bool3_step],5)
         :: ("[nraenv] head"%string,nraenv_default_head_optim_list,5)
         :: ("[nraenv] tail"%string,nraenv_default_tail_optim_list,15)
         :: nil.
