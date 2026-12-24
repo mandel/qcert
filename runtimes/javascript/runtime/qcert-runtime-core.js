@@ -387,6 +387,17 @@ function contains(v, b) {
   }
   return false;
 }
+/* The elements of the bag b whose field s is equal to v */
+function bagLookup(b, s, v) {
+  const result = [ ];
+  const content = unboxColl(b);
+  for (let i = 0; i < collLength(b); i=i+1) {
+    if (equal(recDot(content[i], s), v)) {
+      result.push(content[i]);
+    }
+  }
+  return boxColl(result);
+}
 function compareOfMultipleCriterias(scl) {
   const criterias = unboxColl(scl);
   return function(a,b) {
