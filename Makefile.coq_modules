@@ -211,6 +211,7 @@ MODULES = \
 	NNRC/Optim/NNRCRewrite \
 	NNRC/Optim/TNNRCRewrite \
 	NNRC/Optim/NNRCGuardLookup \
+	NNRC/Optim/NNRCHoistLookup \
 	NNRC/Optim/NNRCOptimizer \
 	NNRC/NNRCOptim \
 	NNRS/Lang/NNRS \

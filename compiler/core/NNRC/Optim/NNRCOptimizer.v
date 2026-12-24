@@ -34,6 +34,7 @@ Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
 Require Import NNRCGuardLookup.
+Require Import NNRCHoistLookup.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1599,6 +1600,19 @@ Section NNRCOptimizer.
   Definition tfor_guard_lookup_step_correct {model:basic_model}
     := mkOptimizerStepModel tfor_guard_lookup_step tfor_guard_lookup_fun_correctness.
 
+  (* the same when the value looked up is the content of a value that can be
+     NULL, computed outside of the loop but matched inside of it: the match is
+     moved out of the loop. See NNRCHoistLookup.v. *)
+  Definition tfor_hoist_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/hoist lookup" (* name *)
+         "Move an either on a value computed outside of a flattened loop out of the loop, when its content is then the value of a lookup" (* description *)
+         "tfor_hoist_lookup_fun" (* lemma name *)
+         tfor_hoist_lookup_fun (* lemma *).
+
+  Definition tfor_hoist_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_hoist_lookup_step tfor_hoist_lookup_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1639,6 +1653,7 @@ Section NNRCOptimizer.
           ; tflatten_for_flatten_step
           ; tfor_lookup_step
           ; tfor_guard_lookup_step
+          ; tfor_hoist_lookup_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1680,6 +1695,7 @@ Section NNRCOptimizer.
           ; tflatten_for_flatten_step_correct
           ; tfor_lookup_step_correct
           ; tfor_guard_lookup_step_correct
+          ; tfor_hoist_lookup_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
