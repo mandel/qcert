@@ -149,6 +149,19 @@ Section TOperatorsInfer.
           if (`τ₁ == `τ₂₀) then Some Bool else None
         | None => None
         end
+      | OpBagLookup s =>
+        match tuncoll τ₁ with
+        | Some τ₁₀ =>
+          match tunrec τ₁₀ with
+          | Some (_, τr) =>
+            match tdot τr s with
+            | Some τ => if (`τ₂ == `τ) then Some τ₁ else None
+            | None => None
+            end
+          | None => None
+          end
+        | None => None
+        end
       | OpStringConcat =>
         match (`τ₁, `τ₂) with
         | (String₀, String₀) => Some String
@@ -230,6 +243,14 @@ Section TOperatorsInfer.
       intros binf btype.
       binary_op_cases (destruct b) Case; intros; simpl in *; try destructer;
       try congruence; try solve[ erewrite Rec_pr_irrel; reflexivity ].
+      - Case "OpBagLookup"%string.
+        assert (eqr : r = Rec k τr pf)
+          by (apply rtype_fequal; symmetry; assumption).
+        subst r; unfold tunrec in H0; simpl in H0.
+        match type of H0 with
+          context [from_Rec₀ ?a ?b] => destruct (from_Rec₀ a b)
+        end.
+        discriminate.
       - Case "OpForeignBinary"%string.
         apply (foreign_operators_typing_binary_infer_complete binf H0).
     Qed.

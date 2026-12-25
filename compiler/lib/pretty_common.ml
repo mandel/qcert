@@ -649,6 +649,7 @@ let string_of_binary_op b =
   | OpBagMax -> "amax"
   | OpBagNth -> "anth"
   | OpContains -> "acontains"
+  | OpBagLookup s -> "abaglookup " ^ s
   | OpStringConcat -> "asconcat"
   | OpStringJoin -> "asjoin"
   | OpForeignBinary fb -> string_of_foreign_binary_op (Obj.magic fb)
@@ -672,6 +673,9 @@ let pretty_binary_op p sym callb ff b a1 a2 =
   | OpBagMax -> pretty_infix_exp p 20 sym callb ("{max}",5) ff a1 a2
   | OpBagNth -> pretty_infix_exp p 20 sym callb ("{nth}",5) ff a1 a2
   | OpContains -> pretty_infix_exp p 16 sym callb sym.sin ff a1 a2
+  | OpBagLookup s ->
+      let op = "{lookup " ^ s ^ "}" in
+      pretty_infix_exp p 16 sym callb (op, String.length op) ff a1 a2
   | OpStringConcat -> pretty_infix_exp p 18 sym callb ("^",1) ff a1 a2
   | OpStringJoin -> pretty_infix_exp p 16 sym callb ("{join}",5) ff a1 a2
   | OpForeignBinary fb -> pretty_foreign_binary_op p sym callb ff (Obj.magic fb) a1 a2
