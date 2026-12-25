@@ -32,6 +32,7 @@ Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
+Require Import NNRCLookupKey.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1607,6 +1608,7 @@ Section NNRCOptimizer.
           ; teither_tree_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
+          ; tfor_lookup_key_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1647,6 +1649,7 @@ Section NNRCOptimizer.
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
+          ; tfor_lookup_key_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
