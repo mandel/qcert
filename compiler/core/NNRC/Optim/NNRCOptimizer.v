@@ -19,6 +19,7 @@ Require Import List.
 Require Import ListSet.
 Require Import BinInt.
 Require Import Arith.
+Require Lia.
 Require Import Equivalence.
 Require Import Morphisms.
 Require Import Setoid.
@@ -1205,6 +1206,80 @@ Section NNRCOptimizer.
   Definition tif_tree_step_correct {model:basic_model}
     := mkOptimizerStepModel tif_tree_step tif_tree_fun_correctness.
 
+  (* if on a boolean constant: the branch it selects.
+
+     if false then a else b
+     is b. *)
+  Definition tif_const_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCIf (NNRCConst (dbool true)) a _ => a
+    | NNRCIf (NNRCConst (dbool false)) _ b => b
+    | _ => e
+    end.
+
+  Lemma tif_const_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tif_const_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct e1; try reflexivity.
+    destruct d; try reflexivity.
+    destruct b; simpl.
+    - apply tnnrc_if_true_arrow.
+    - apply tnnrc_if_false_arrow.
+  Qed.
+
+  Lemma tif_const_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tif_const_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct e1; try reflexivity.
+    destruct d; try reflexivity.
+    destruct b; simpl.
+    - apply nnrc_if_true_eq.
+    - apply nnrc_if_false_eq.
+  Qed.
+
+  Lemma tif_const_fun_size {fruntime:foreign_runtime} (e:nnrc) :
+    tif_const_fun e = e \/ nnrc_size (tif_const_fun e) < nnrc_size e.
+  Proof.
+    destruct e; try (left; reflexivity).
+    destruct e1; try (left; reflexivity).
+    destruct d; try (left; reflexivity).
+    destruct b; right; simpl; Lia.lia.
+  Qed.
+
+  Example tif_const_fun_true {fruntime:foreign_runtime} (a b:nnrc) :
+    tif_const_fun (NNRCIf (NNRCConst (dbool true)) a b) = a.
+  Proof. reflexivity. Qed.
+
+  Example tif_const_fun_false {fruntime:foreign_runtime} (a b:nnrc) :
+    tif_const_fun (NNRCIf (NNRCConst (dbool false)) a b) = b.
+  Proof. reflexivity. Qed.
+
+  (* The else branch of the innermost guard in TPC-H q18 *)
+  Example tif_const_fun_q18 {fruntime:foreign_runtime} (c X:nnrc) :
+    NNRCIf c X
+           (tif_const_fun
+              (NNRCIf (NNRCConst (dbool false))
+                      (NNRCUnop OpBag (NNRCVar "x"%string))
+                      (NNRCConst (dcoll nil))))
+    = NNRCIf c X (NNRCConst (dcoll nil)).
+  Proof. reflexivity. Qed.
+
+  Example tif_const_fun_not_const {fruntime:foreign_runtime} (a b:nnrc) :
+    tif_const_fun (NNRCIf (NNRCVar "c"%string) a b) = NNRCIf (NNRCVar "c"%string) a b.
+  Proof. reflexivity. Qed.
+
+  Definition tif_const_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/const" (* name *)
+         "Replace an if on a boolean constant by the branch it selects" (* description *)
+         "tif_const_fun" (* lemma name *)
+         tif_const_fun (* lemma *).
+
+  Definition tif_const_step_correct {model:basic_model}
+    := mkOptimizerStepModel tif_const_step tif_const_fun_correctness.
+
   (* let of a record that is only read field by field: one let per field.
 
      let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
@@ -1495,6 +1570,7 @@ Section NNRCOptimizer.
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
           ; tif_tree_step
+          ; tif_const_step
           ; tlet_rec_fields_step
           ; teither_tree_step
           ; tfor_flatten_tree_step
@@ -1534,6 +1610,7 @@ Section NNRCOptimizer.
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
           ; tif_tree_step_correct
+          ; tif_const_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
