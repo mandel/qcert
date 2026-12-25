@@ -184,15 +184,23 @@ Section ImpEJsonRewrite.
   End CorrectnessForRewrite.
 
   (* Concatenation of two object literals:
-       recConcat({a: x}, {b: y})  becomes  {a: x, b: y} *)
+       recConcat({b: x}, {a: y})  becomes  recConcat({a: y, b: x}, {})
+     The value of a concatenation is a record sorted by key, but the JavaScript
+     runtime does not sort: it lists the keys of the second argument, in their
+     order, then those of the first one. The literal keeps that order, and the
+     concatenation with the empty record sorts it (in Rocq) and copies it in the
+     same order (in JavaScript). The wrapper is not needed when the keys of the
+     literal are already sorted. *)
   Section RecConcatFuse.
 
-    (* the fields of an object literal *)
+    (* the fields of an object that is written out: a literal, or the fused form below *)
     Definition imp_ejson_object_fields
                (e:@imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op)
       : option (list (string * imp_ejson_expr)) :=
       match e with
       | ImpExprOp (EJsonOpObject atts) el => zip atts el
+      | ImpExprRuntimeCall EJsonRuntimeRecConcat
+          (ImpExprOp (EJsonOpObject atts) el :: ImpExprOp (EJsonOpObject nil) nil :: nil) => zip atts el
       | _ => None
       end.
 
@@ -203,6 +211,16 @@ Section ImpEJsonRewrite.
       else if string_dec s "$class" then false
       else true.
 
+    (* [recConcat({ r }, { })], or [{ r }] alone when the keys of [r] are sorted *)
+    Definition imp_ejson_rec_ordered
+               (r:list (string * @imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op))
+      : imp_ejson_expr :=
+      let literal := ImpExprOp (EJsonOpObject (map fst r)) (map snd r) in
+      if is_list_sorted ODT_lt_dec (domain r)
+      then literal
+      else ImpExprRuntimeCall EJsonRuntimeRecConcat
+             (literal :: ImpExprOp (EJsonOpObject nil) nil :: nil).
+
     Definition imp_ejson_rec_concat_fuse
                (e:@imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op)
       : imp_ejson_expr :=
@@ -210,12 +228,12 @@ Section ImpEJsonRewrite.
       | ImpExprRuntimeCall EJsonRuntimeRecConcat (e1 :: e2 :: nil) =>
         match imp_ejson_object_fields e1, imp_ejson_object_fields e2 with
         | Some r1, Some r2 =>
-          if NoDup_dec (domain (r1 ++ r2))
+          (* the order of the keys in the object that the JavaScript runtime builds *)
+          let r := r2 ++ r1 in
+          if NoDup_dec (domain r)
           then
-            if forallb imp_ejson_plain_key (domain (r1 ++ r2))
-            then
-              let r := rec_sort (r1 ++ r2) in
-              ImpExprOp (EJsonOpObject (map fst r)) (map snd r)
+            if forallb imp_ejson_plain_key (domain r)
+            then imp_ejson_rec_ordered r
             else e
           else e
         | _, _ => e
@@ -284,15 +302,6 @@ Section ImpEJsonRewrite.
         all: unfold imp_ejson_model in *; destruct (zip atts dl); simpl in *; congruence.
     Qed.
 
-    Local Lemma imp_ejson_object_fields_eval h σ e r :
-      imp_ejson_object_fields e = Some r ->
-      imp_ejson_expr_eval h σ e = lift ejobject (imp_ejson_fields_eval h σ r).
-    Proof.
-      destruct e; try discriminate; simpl.
-      destruct i; try discriminate.
-      apply imp_ejson_object_eval.
-    Qed.
-
     Local Lemma imp_ejson_fields_eval_app h σ r1 r2 :
       imp_ejson_fields_eval h σ (r1 ++ r2) =
       match imp_ejson_fields_eval h σ r1, imp_ejson_fields_eval h σ r2 with
@@ -327,55 +336,6 @@ Section ImpEJsonRewrite.
         rewrite (IH v' eq_refl); reflexivity.
     Qed.
 
-    Local Lemma imp_ejson_lift_map_permutation {A B} (f:A -> option B) l l' v :
-      Permutation l l' ->
-      lift_map f l = Some v ->
-      exists v', lift_map f l' = Some v' /\ Permutation v v'.
-    Proof.
-      intros P; revert v.
-      induction P; simpl; intros v Hv.
-      - exists v; split; [assumption|reflexivity].
-      - destruct (f x); try discriminate.
-        destruct (lift_map f l) as [w|]; simpl in Hv; try discriminate.
-        invcs Hv.
-        destruct (IHP w eq_refl) as [w' [E Pw]].
-        rewrite E; simpl.
-        eexists; split; [reflexivity|]; auto.
-      - destruct (f y); try discriminate.
-        destruct (f x); try discriminate.
-        destruct (lift_map f l) as [w|]; simpl in *; try discriminate.
-        invcs Hv.
-        eexists; split; [reflexivity|]; apply perm_swap.
-      - destruct (IHP1 v Hv) as [v' [E' P']].
-        destruct (IHP2 v' E') as [v'' [E'' P'']].
-        exists v''; split; [assumption|].
-        etransitivity; eassumption.
-    Qed.
-
-    (* sorting the fields of a literal sorts the fields of its value *)
-    Local Lemma imp_ejson_fields_eval_sort h σ r :
-      NoDup (domain r) ->
-      imp_ejson_fields_eval h σ (rec_sort r) =
-      lift rec_sort (imp_ejson_fields_eval h σ r).
-    Proof.
-      intros ND.
-      assert (P:Permutation r (rec_sort r)) by (apply rec_sort_perm; assumption).
-      destruct (imp_ejson_fields_eval h σ r) as [v|] eqn:Hv; simpl.
-      - destruct (imp_ejson_lift_map_permutation _ _ _ _ P Hv) as [v' [Hv' Pv]].
-        change (imp_ejson_fields_eval h σ (rec_sort r) = Some v') in Hv'.
-        rewrite Hv'; f_equal.
-        rewrite (drec_sort_perm_eq v v').
-        + symmetry; apply rec_sorted_id.
-          rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv').
-          eapply (rec_sort_sorted r); reflexivity.
-        + rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv); assumption.
-        + assumption.
-      - destruct (imp_ejson_fields_eval h σ (rec_sort r)) as [v'|] eqn:Hv'; [|reflexivity].
-        destruct (imp_ejson_lift_map_permutation _ _ _ _ (Permutation_sym P) Hv') as [v [Hv2 _]].
-        change (imp_ejson_fields_eval h σ r = Some v) in Hv2.
-        congruence.
-    Qed.
-
     Local Lemma imp_ejson_plain_keys_is_record (v:list (string * @ejson foreign_ejson_model)) :
       forallb imp_ejson_plain_key (domain v) = true ->
       ejson_is_record (ejobject v) = Some v.
@@ -393,6 +353,86 @@ Section ImpEJsonRewrite.
       - destruct j1; reflexivity.
     Qed.
 
+    Local Lemma imp_ejson_plain_keys_sort (v:list (string * @ejson foreign_ejson_model)) :
+      NoDup (domain v) ->
+      forallb imp_ejson_plain_key (domain v) = true ->
+      forallb imp_ejson_plain_key (domain (rec_sort v)) = true.
+    Proof.
+      intros ND H.
+      rewrite forallb_forall in H |- *.
+      intros s Hs; apply H.
+      apply (Permutation_in s (Permutation_sym (dom_perm _ _ (rec_sort_perm v ND)))).
+      exact Hs.
+    Qed.
+
+    Local Lemma imp_ejson_zip_fst_snd {A B} (l:list (A*B)) :
+      zip (map fst l) (map snd l) = Some l.
+    Proof.
+      induction l as [|[a b] l IH]; simpl; [|rewrite IH]; reflexivity.
+    Qed.
+
+    (* concatenating a literal with the empty record sorts its value *)
+    Local Lemma imp_ejson_rec_concat_empty_eval h σ atts el r :
+      zip atts el = Some r ->
+      forallb imp_ejson_plain_key (domain r) = true ->
+      imp_ejson_expr_eval h σ
+        (ImpExprRuntimeCall EJsonRuntimeRecConcat
+           (ImpExprOp (EJsonOpObject atts) el :: ImpExprOp (EJsonOpObject nil) nil :: nil)) =
+      lift (fun v => ejobject (rec_sort v)) (imp_ejson_fields_eval h σ r).
+    Proof.
+      intros Hz Hplain.
+      pose proof (imp_ejson_object_eval h σ atts el r Hz) as E.
+      unfold imp_ejson_expr_eval in *.
+      cbn [ImpEval.imp_expr_eval map lift_map] in *.
+      rewrite E.
+      destruct (imp_ejson_fields_eval h σ r) as [v|] eqn:Hv;
+        cbn [lift olift]; [|reflexivity].
+      change (imp_ejson_op_eval (EJsonOpObject []) [])
+        with (Some (ejobject (@nil (string * @ejson foreign_ejson_model)))).
+      cbn [lift olift].
+      unfold imp_ejson_runtime_eval, ejson_runtime_eval, apply_binary.
+      rewrite (imp_ejson_plain_keys_is_record v).
+      - simpl; rewrite app_nil_r; reflexivity.
+      - rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv); exact Hplain.
+    Qed.
+
+    (* the value of a written out object has its fields in the order given, or sorted *)
+    Local Lemma imp_ejson_object_fields_eval h σ e r :
+      imp_ejson_object_fields e = Some r ->
+      forallb imp_ejson_plain_key (domain r) = true ->
+      imp_ejson_expr_eval h σ e = lift ejobject (imp_ejson_fields_eval h σ r)
+      \/ imp_ejson_expr_eval h σ e =
+         lift (fun v => ejobject (rec_sort v)) (imp_ejson_fields_eval h σ r).
+    Proof.
+      intros H Hplain.
+      destruct e as [| | |op el|rt el]; try discriminate.
+      - destruct op; try discriminate.
+        left; apply imp_ejson_object_eval; exact H.
+      - right.
+        destruct rt; try discriminate.
+        cbn [imp_ejson_object_fields] in H.
+        repeat match type of H with
+               | context [match ?t with _ => _ end] => is_var t; destruct t; try discriminate
+               end.
+        apply imp_ejson_rec_concat_empty_eval; assumption.
+    Qed.
+
+    Local Lemma imp_ejson_rec_ordered_eval h σ r :
+      forallb imp_ejson_plain_key (domain r) = true ->
+      imp_ejson_expr_eval h σ (imp_ejson_rec_ordered r) =
+      lift (fun v => ejobject (rec_sort v)) (imp_ejson_fields_eval h σ r).
+    Proof.
+      intros Hplain.
+      unfold imp_ejson_rec_ordered; cbv zeta.
+      destruct (is_list_sorted ODT_lt_dec (domain r)) eqn:Hsorted.
+      - rewrite (imp_ejson_object_eval h σ _ _ r (imp_ejson_zip_fst_snd r)).
+        destruct (imp_ejson_fields_eval h σ r) as [v|] eqn:Hv; simpl; [|reflexivity].
+        rewrite rec_sorted_id; [reflexivity|].
+        rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv); exact Hsorted.
+      - apply imp_ejson_rec_concat_empty_eval;
+          [apply imp_ejson_zip_fst_snd|exact Hplain].
+    Qed.
+
     Lemma imp_ejson_rec_concat_fuse_correct h (σ:pd_jbindings)
           (e:@imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op) :
       imp_ejson_expr_eval h σ e = imp_ejson_expr_eval h σ (imp_ejson_rec_concat_fuse e).
@@ -403,29 +443,39 @@ Section ImpEJsonRewrite.
       unfold imp_ejson_rec_concat_fuse.
       destruct (imp_ejson_object_fields e1) as [r1|] eqn:H1; [|reflexivity].
       destruct (imp_ejson_object_fields e2) as [r2|] eqn:H2; [|reflexivity].
-      destruct (NoDup_dec (domain (r1 ++ r2))) as [ND|]; [|reflexivity].
-      destruct (forallb imp_ejson_plain_key (domain (r1 ++ r2))) eqn:Hplain; [|reflexivity].
       cbv zeta.
-      rewrite (imp_ejson_object_eval h σ (map fst (rec_sort (r1 ++ r2)))
-                 (map snd (rec_sort (r1 ++ r2))) (rec_sort (r1 ++ r2))).
-      2: { generalize (rec_sort (r1 ++ r2)); intros l.
-           induction l as [|[a b] l IH]; simpl; [|rewrite IH]; reflexivity. }
-      rewrite imp_ejson_fields_eval_sort by assumption.
+      destruct (NoDup_dec (domain (r2 ++ r1))) as [ND|]; [|reflexivity].
+      destruct (forallb imp_ejson_plain_key (domain (r2 ++ r1))) eqn:Hplain; [|reflexivity].
+      rewrite (imp_ejson_rec_ordered_eval h σ _ Hplain).
       rewrite imp_ejson_fields_eval_app.
-      apply (imp_ejson_object_fields_eval h σ) in H1.
-      apply (imp_ejson_object_fields_eval h σ) in H2.
-      unfold imp_ejson_expr_eval in *; simpl.
-      rewrite H1, H2.
       unfold domain in Hplain; rewrite map_app, forallb_app in Hplain.
-      destruct Hplain as [P1 P2].
+      destruct Hplain as [P2 P1].
+      pose proof (imp_ejson_object_fields_eval h σ e1 r1 H1 P1) as E1.
+      pose proof (imp_ejson_object_fields_eval h σ e2 r2 H2 P2) as E2.
+      unfold imp_ejson_expr_eval in *; simpl.
       destruct (imp_ejson_fields_eval h σ r1) as [v1|] eqn:Hv1;
         destruct (imp_ejson_fields_eval h σ r2) as [v2|] eqn:Hv2;
-          cbn [lift lift_map olift]; try reflexivity.
-      unfold imp_ejson_runtime_eval, ejson_runtime_eval, apply_binary.
-      rewrite (imp_ejson_plain_keys_is_record v1), (imp_ejson_plain_keys_is_record v2).
-      - reflexivity.
-      - rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv2); exact P2.
-      - rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv1); exact P1.
+          destruct E1 as [E1|E1]; destruct E2 as [E2|E2]; rewrite E1, E2;
+            cbn [lift lift_map olift]; try reflexivity.
+      all: assert (NDv:NoDup (domain (v2 ++ v1)))
+        by (rewrite domain_app,
+              (imp_ejson_fields_eval_domain _ _ _ _ Hv1),
+              (imp_ejson_fields_eval_domain _ _ _ _ Hv2),
+              <- domain_app; exact ND).
+      all: assert (ND2:NoDup (domain v2))
+        by (rewrite domain_app in NDv; exact (NoDup_app_remove_r _ _ NDv)).
+      all: assert (ND1:NoDup (domain v1))
+        by (rewrite domain_app in NDv; exact (NoDup_app_remove_l _ _ NDv)).
+      all: assert (R1:forallb imp_ejson_plain_key (domain v1) = true)
+        by (rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv1); exact P1).
+      all: assert (R2:forallb imp_ejson_plain_key (domain v2) = true)
+        by (rewrite (imp_ejson_fields_eval_domain _ _ _ _ Hv2); exact P2).
+      all: assert (C:rec_sort (v2 ++ v1) = rec_sort (v1 ++ v2))
+        by (apply drec_sort_perm_eq; [exact NDv|apply Permutation_app_comm]).
+      all: unfold imp_ejson_runtime_eval, ejson_runtime_eval, apply_binary.
+      all: repeat rewrite imp_ejson_plain_keys_is_record
+        by (try apply imp_ejson_plain_keys_sort; assumption).
+      all: rewrite ?rec_sort_rec_sort_app1, ?rec_sort_rec_sort_app2, C; reflexivity.
     Qed.
 
     Lemma imp_ejson_expr_map_deep_correct h
@@ -487,10 +537,28 @@ Section ImpEJsonRewrite.
       (imp_ejson_expr_map_deep imp_ejson_rec_concat_fuse
          (e : @imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op)).
 
-    (* three fields given out of order become one literal, sorted by key *)
-    Example imp_ejson_rec_concat_fuse_sorts :
-      fuse (cat (obj ["b"] [x]) (cat (obj ["c"] [y]) (obj ["a"] [z])))
-      = obj ["a"; "b"; "c"] [z; x; y].
+    Local Notation wrap a := (cat a (obj [] [])).
+
+    (* the keys of the second argument come first, as in the JavaScript runtime *)
+    Example imp_ejson_rec_concat_fuse_keeps_order :
+      fuse (cat (obj ["age"] [y]) (obj ["c1"] [x])) = wrap (obj ["c1"; "age"] [x; y]).
+    Proof. reflexivity. Qed.
+
+    (* that order is the sorted one: a literal alone *)
+    Example imp_ejson_rec_concat_fuse_sorted :
+      fuse (cat (obj ["c1"] [x]) (obj ["age"] [y])) = obj ["age"; "c1"] [y; x].
+    Proof. reflexivity. Qed.
+
+    (* a chain of three: one literal, in the runtime's order, and sorted by the wrapper *)
+    Example imp_ejson_rec_concat_fuse_chain :
+      fuse (cat (cat (obj ["b"] [x]) (obj ["c"] [y])) (obj ["a"] [z]))
+      = wrap (obj ["a"; "c"; "b"] [z; y; x]).
+    Proof. reflexivity. Qed.
+
+    (* a result is left as it is *)
+    Example imp_ejson_rec_concat_fuse_fixed :
+      fuse (fuse (cat (cat (obj ["b"] [x]) (obj ["c"] [y])) (obj ["a"] [z])))
+      = fuse (cat (cat (obj ["b"] [x]) (obj ["c"] [y])) (obj ["a"] [z])).
     Proof. reflexivity. Qed.
 
     (* a duplicate key: unchanged *)
