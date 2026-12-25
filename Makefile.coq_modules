@@ -210,6 +210,7 @@ MODULES = \
 	NNRC/Optim/NNRCRewriteUtil \
 	NNRC/Optim/NNRCRewrite \
 	NNRC/Optim/TNNRCRewrite \
+	NNRC/Optim/NNRCTabulate \
 	NNRC/Optim/NNRCOptimizer \
 	NNRC/NNRCOptim \
 	NNRS/Lang/NNRS \
