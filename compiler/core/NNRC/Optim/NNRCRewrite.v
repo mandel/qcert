@@ -2230,6 +2230,203 @@ Section NNRCRewrite.
       reflexivity.
   Qed.
 
+  (** ** Filtered loops as loops over a lookup *)
+
+  (** Iterating over the elements selected by a test is iterating over all of
+      them and skipping those that are not selected. Both sides fail as soon
+      as the test or the function fails on an element that they reach, so that
+      no hypothesis is needed. *)
+  Lemma lift_flat_map_lift_filter {A B} (p:A -> option bool) (f:A -> option (list B)) l :
+    lift_flat_map (fun y => olift (fun c:bool => if c then f y else Some nil) (p y)) l
+    = olift (lift_flat_map f) (lift_filter p l).
+  Proof.
+    induction l; simpl; trivial.
+    destruct (p a) as [c| ]; simpl; trivial.
+    rewrite IHl.
+    destruct (lift_filter p l) as [l'| ]; destruct c; simpl; trivial.
+    - destruct (lift_flat_map f l'); reflexivity.
+    - destruct (f a); reflexivity.
+  Qed.
+
+  (** The test that [bag_lookup s l v] makes on each element of [l]. *)
+  Definition lookup_test (s:string) (v:data) (y:data) : option bool :=
+    match y with
+    | drec r => lift (fun x => if data_eq_dec x v then true else false) (edot r s)
+    | _ => None
+    end.
+
+  (** Any test that agrees with "field [s] equals [v]" on the elements of the
+      bag can be answered by a lookup. *)
+  Lemma lift_flat_map_bag_lookup_ext {B} (p:data -> option bool)
+        (f:data -> option (list B)) s v l :
+    (forall y, In y l -> p y = lookup_test s v y) ->
+    lift_flat_map (fun y => olift (fun c:bool => if c then f y else Some nil) (p y)) l
+    = olift (lift_flat_map f) (bag_lookup s l v).
+  Proof.
+    intros Hp.
+    rewrite lift_flat_map_lift_filter.
+    f_equal.
+    apply lift_filter_ext; exact Hp.
+  Qed.
+
+  (** The law on data: no hypothesis, failures included. *)
+  Lemma lift_flat_map_bag_lookup {B} (f:data -> option (list B)) s v l :
+    lift_flat_map (fun y => olift (fun c:bool => if c then f y else Some nil)
+                                  (lookup_test s v y)) l
+    = olift (lift_flat_map f) (bag_lookup s l v).
+  Proof.
+    apply lift_flat_map_bag_lookup_ext; trivial.
+  Qed.
+
+  (** The value of the test [t] of a loop, on the element [z]. *)
+  Definition for_test h cenv env (y:var) (t:nnrc) (z:data) : option bool :=
+    match @nnrc_core_eval _ h cenv ((y,z)::env) (nnrc_to_nnrc_base t) with
+    | Some (dbool c) => Some c
+    | _ => None
+    end.
+
+  (** A filtered loop is a loop over a lookup, for any test that agrees with
+      the one of the lookup on the elements of the bag, when the bag and the
+      value looked up can be computed. *)
+  Lemma flatten_for_if_lookup_eval h cenv env (y:var) (b t e v:nnrc) s l d :
+    @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base b) = Some (dcoll l) ->
+    @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base v) = Some d ->
+    (forall z, In z l -> for_test h cenv env y t z = lookup_test s d z) ->
+    @nnrc_core_eval _ h cenv env
+       (nnrc_to_nnrc_base
+          (NNRCUnop OpFlatten (NNRCFor y b (NNRCIf t e (NNRCConst (dcoll nil))))))
+    = @nnrc_core_eval _ h cenv env
+       (nnrc_to_nnrc_base
+          (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e))).
+  Proof.
+    intros Hb Hv Ht.
+    rewrite !flatten_for_leaf_eval.
+    simpl; rewrite Hb, Hv; simpl.
+    set (f := fun z => match nnrc_core_eval h cenv ((y, z) :: env) (nnrc_to_nnrc_base e) with
+                       | Some (dcoll r) => Some r
+                       | _ => None
+                       end).
+    transitivity (lift dcoll (olift (lift_flat_map f) (bag_lookup s l d))).
+    - rewrite <- (lift_flat_map_bag_lookup_ext _ f s d l Ht).
+      f_equal.
+      apply lift_flat_map_ext; intros z _.
+      unfold for_test, f.
+      destruct (nnrc_core_eval h cenv ((y, z) :: env) (nnrc_to_nnrc_base t)) as [r| ]; trivial.
+      destruct r; trivial.
+      destruct b0; reflexivity.
+    - destruct (bag_lookup s l d); reflexivity.
+  Qed.
+
+  (** A variable that is not free in [v] does not change its value. *)
+  Lemma for_eval_not_free h cenv env (y:var) (z:data) (v:nnrc) :
+    ~ In y (nnrc_free_vars v) ->
+    @nnrc_core_eval _ h cenv ((y,z)::env) (nnrc_to_nnrc_base v)
+    = @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base v).
+  Proof.
+    intros nin.
+    apply nnrc_core_eval_lookup_equiv_on.
+    rewrite <- nnrc_to_nnrc_base_free_vars_same.
+    red; simpl; intros w isin.
+    destruct (string_eqdec w y); trivial.
+    unfold Equivalence.equiv in *; subst; contradiction.
+  Qed.
+
+  (** The two orientations of the test [y.s = v]. *)
+  Lemma for_test_dot_eq h cenv env (y:var) s (v:nnrc) d z :
+    ~ In y (nnrc_free_vars v) ->
+    @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base v) = Some d ->
+    for_test h cenv env y (NNRCBinop OpEqual (NNRCUnop (OpDot s) (NNRCVar y)) v) z
+    = lookup_test s d z.
+  Proof.
+    intros nin Hv.
+    unfold for_test; simpl.
+    rewrite for_eval_not_free, Hv by trivial.
+    match goal with |- context [if ?c then Some z else _] => destruct c end;
+      [ |congruence]; simpl.
+    destruct z; trivial; simpl.
+    match goal with |- context [edot ?r s] => destruct (edot r s) end; reflexivity.
+  Qed.
+
+  Lemma for_test_eq_dot h cenv env (y:var) s (v:nnrc) d z :
+    ~ In y (nnrc_free_vars v) ->
+    @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base v) = Some d ->
+    for_test h cenv env y (NNRCBinop OpEqual v (NNRCUnop (OpDot s) (NNRCVar y))) z
+    = lookup_test s d z.
+  Proof.
+    intros nin Hv.
+    unfold for_test; simpl.
+    rewrite for_eval_not_free, Hv by trivial.
+    match goal with |- context [if ?c then Some z else _] => destruct c end;
+      [ |congruence]; simpl.
+    destruct z; trivial; simpl.
+    match goal with |- context [edot ?r s] => destruct (edot r s) as [x| ] end; trivial; simpl.
+    destruct (data_eq_dec d x); destruct (data_eq_dec x d); congruence.
+  Qed.
+
+  (** Without types the two sides differ: on an empty bag, only the lookup
+      evaluates the value looked up, which may fail. *)
+  Example flatten_for_if_lookup_untyped_empty h cenv :
+    let v := NNRCUnop (OpDot "a"%string) (NNRCConst dunit) in
+    let test := NNRCBinop OpEqual (NNRCUnop (OpDot "s"%string) (NNRCVar "y"%string)) v in
+    let e := NNRCUnop OpBag (NNRCVar "y"%string) in
+    @nnrc_eval _ h cenv nil
+       (NNRCUnop OpFlatten
+          (NNRCFor "y"%string (NNRCConst (dcoll nil)) (NNRCIf test e (NNRCConst (dcoll nil)))))
+    = Some (dcoll nil)
+    /\ @nnrc_eval _ h cenv nil
+       (NNRCUnop OpFlatten
+          (NNRCFor "y"%string (NNRCBinop (OpBagLookup "s"%string) (NNRCConst (dcoll nil)) v) e))
+    = None.
+  Proof.
+    split; reflexivity.
+  Qed.
+
+  (** Two filters commute, when both tests can be computed on every element.
+      Without this, the second filter is not run on the elements that the
+      first one drops, and does not fail on them. *)
+  Lemma lift_filter_comm {A} (p q:A -> option bool) l :
+    (forall x, In x l -> p x <> None /\ q x <> None) ->
+    olift (lift_filter p) (lift_filter q l) = olift (lift_filter q) (lift_filter p l).
+  Proof.
+    induction l as [|a l IHl]; simpl; trivial.
+    intros H.
+    specialize (IHl (fun x Hx => H x (or_intror Hx))).
+    destruct (H a (or_introl eq_refl)) as [Hp Hq].
+    destruct (p a) as [cp| ] eqn:Ep; [clear Hp|congruence].
+    destruct (q a) as [cq| ] eqn:Eq; [clear Hq|congruence].
+    destruct (lift_filter q l) as [lq| ]; destruct (lift_filter p l) as [lp| ];
+      simpl in IHl; destruct cp; destruct cq; simpl;
+        rewrite ?Ep, ?Eq;
+        revert IHl;
+        repeat match goal with
+               | |- context [lift_filter ?f ?m] => destruct (lift_filter f m)
+               end;
+        intros; congruence.
+  Qed.
+
+  Lemma bag_lookup_comm s c l v w :
+    (forall x, In x l -> lookup_test s v x <> None /\ lookup_test c w x <> None) ->
+    olift (fun l' => bag_lookup s l' v) (bag_lookup c l w)
+    = olift (fun l' => bag_lookup c l' w) (bag_lookup s l v).
+  Proof.
+    exact (lift_filter_comm (lookup_test s v) (lookup_test c w) l).
+  Qed.
+
+  (** Without types two lookups do not commute: here the only element has no
+      field [s], and the lookup on [c] drops it. *)
+  Example bag_lookup_swap_untyped h cenv :
+    let t := NNRCConst (dcoll (drec (("c"%string, dnat 1)::nil)::nil)) in
+    let k := NNRCConst (dnat 0) in
+    @nnrc_eval _ h cenv nil
+       (NNRCBinop (OpBagLookup "s"%string) (NNRCBinop (OpBagLookup "c"%string) t k) k)
+    = Some (dcoll nil)
+    /\ @nnrc_eval _ h cenv nil
+       (NNRCBinop (OpBagLookup "c"%string) (NNRCBinop (OpBagLookup "s"%string) t k) k)
+    = None.
+  Proof.
+    split; reflexivity.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
