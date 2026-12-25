@@ -32,6 +32,7 @@ Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
+Require Import NNRCTabulate.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1461,6 +1462,71 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* below a loop on x, an inner loop whose body computes with a loop a value
+     that depends on its element only:
+
+     { ... { ... f(y) ... | y in v } ... | x in e1 }
+     is { ... { let y := p.key in ... p.val ...
+              | p in { [val: f(y)] ++ [key: y] | y in v } } ... | x in e1 }.
+
+     v and the variables of f, but for y, are not x and are free in the body
+     of the loop on x: the table can then be computed before that loop. See
+     NNRCTabulate.v. *)
+  Definition tfor_tabulate_fun {fruntime:foreign_runtime} (e:nnrc) : nnrc :=
+    match e with
+    | NNRCFor x e1 e2 =>
+      NNRCFor x e1
+              (tnnrc_map_deep (tfor_tabulate_inner (remove string_dec x (nnrc_free_vars e2))) e2)
+    | _ => e
+    end.
+
+  Lemma tfor_tabulate_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_tabulate_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    apply tproper_NNRCFor; [reflexivity | reflexivity | ].
+    apply tnnrc_map_deep_correctness; intros.
+    apply tfor_tabulate_inner_correctness.
+  Qed.
+
+  Definition tfor_tabulate_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/tabulate" (* name *)
+         "Compute in a table, element by element, a sub-expression with a loop that the body of an inner loop computes from its element alone" (* description *)
+         "tfor_tabulate_fun" (* lemma name *)
+         tfor_tabulate_fun (* lemma *).
+
+  Definition tfor_tabulate_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_tabulate_step tfor_tabulate_fun_correctness.
+
+  Section tfor_tabulate_examples.
+    Context {fruntime:foreign_runtime}.
+
+    Let outer (body:nnrc) : nnrc := NNRCFor "s" (NNRCGetConstant "S") body.
+    Let total : nnrc :=
+      NNRCUnop OpNatSum (NNRCFor "u" (NNRCUnop (OpDot "0") (NNRCVar "g"))
+                                 (NNRCUnop (OpDot "a") (NNRCVar "u"))).
+    Let test (e:nnrc) : nnrc := NNRCBinop OpEqual (NNRCVar "s") e.
+    Let tabulated : nnrc :=
+      outer (NNRCFor "ttab$" (NNRCFor "g" (NNRCVar "t") (nnrc_tabulate_pair "g" total))
+                     (NNRCLet "g" (NNRCUnop (OpDot "key") (NNRCVar "ttab$"))
+                              (test (NNRCUnop (OpDot "val") (NNRCVar "ttab$"))))).
+
+    Example tfor_tabulate_fires :
+      tfor_tabulate_fun (outer (NNRCFor "g" (NNRCVar "t") (test total))) = tabulated.
+    Proof. vm_compute; reflexivity. Qed.
+
+    (* the result is left alone *)
+    Example tfor_tabulate_stable : tfor_tabulate_fun tabulated = tabulated.
+    Proof. vm_compute; reflexivity. Qed.
+
+    (* the inner loop is over the variable of the outer one *)
+    Example tfor_tabulate_dependent :
+      let e := outer (NNRCFor "g" (NNRCVar "s") (test total)) in
+      tfor_tabulate_fun e = e.
+    Proof. vm_compute; reflexivity. Qed.
+  End tfor_tabulate_examples.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1499,6 +1565,7 @@ Section NNRCOptimizer.
           ; teither_tree_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
+          ; tfor_tabulate_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1538,6 +1605,7 @@ Section NNRCOptimizer.
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
+          ; tfor_tabulate_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
