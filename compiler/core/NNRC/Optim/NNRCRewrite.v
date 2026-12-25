@@ -514,7 +514,8 @@ Section NNRCRewrite.
       replaced by [p'], except under a binder of a variable of [avoid]: when
       [avoid] holds the free variables of [p] and [p'], both keep their
       meaning at every place where the replacement is made. The argument of a
-      group-by is left alone. *)
+      group-by is left alone, and so is the operand of a record constructor
+      when it is [p] itself: a field that only copies [p] keeps reading it. *)
   Fixpoint nnrc_replace (p p':nnrc) (avoid:list var) (e:nnrc) : nnrc :=
     if nnrc_eqdec e p
     then p'
@@ -525,6 +526,8 @@ Section NNRCRewrite.
       | NNRCConst _ => e
       | NNRCBinop b e1 e2 =>
         NNRCBinop b (nnrc_replace p p' avoid e1) (nnrc_replace p p' avoid e2)
+      | NNRCUnop (OpRec s) e1 =>
+        if nnrc_eqdec e1 p then e else NNRCUnop (OpRec s) (nnrc_replace p p' avoid e1)
       | NNRCUnop u e1 =>
         NNRCUnop u (nnrc_replace p p' avoid e1)
       | NNRCLet x e1 e2 =>
@@ -596,7 +599,9 @@ Section NNRCRewrite.
       end; try reflexivity; try (rewrite eqq; symmetry; exact Heq).
     all: unfold nnrc_eval in *; simpl.
     - rewrite (IHe1 env Heq), (IHe2 env Heq); reflexivity.
-    - rewrite (IHe env Heq); reflexivity.
+    - destruct u; try (simpl; rewrite (IHe env Heq); reflexivity).
+      destruct (nnrc_eqdec e p); [reflexivity| ].
+      simpl; rewrite (IHe env Heq); reflexivity.
     - rewrite (IHe1 env Heq).
       destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)) as [d| ]; trivial.
       destruct (in_dec string_dec v avoid); trivial.

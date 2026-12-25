@@ -707,7 +707,9 @@ Section TNNRCRewrite.
       end; try exact Ht; try (apply Hsub; rewrite <- eqq; exact Ht).
     all: unfold nnrc_type in Ht |- *; simpl in Ht |- *; try (inversion Ht; subst).
     - econstructor; [eassumption|apply IHe1; assumption|apply IHe2; assumption].
-    - econstructor; [eassumption|apply IHe; assumption].
+    - destruct u; try (econstructor; [eassumption|apply IHe; assumption]).
+      destruct (nnrc_eqdec e p); [exact Ht| ].
+      econstructor; [eassumption|apply IHe; assumption].
     - econstructor; [apply IHe1; eassumption| ].
       destruct (in_dec string_dec v avoid); [assumption| ].
       apply IHe2; [apply Hext; assumption|assumption].
