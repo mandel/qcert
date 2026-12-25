@@ -2230,6 +2230,24 @@ Section NNRCRewrite.
       reflexivity.
   Qed.
 
+
+  (** Trees of which only the number of elements matters.
+
+      [nnrc_count_tree b] is [b] with unit for the element of each singleton
+      bag at a leaf, when [b] is a tree of [if], [either] and [let] whose
+      leaves are singleton bags or the empty bag, and [None] otherwise. The
+      conditions, the scrutinees and the let-bound expressions are kept. *)
+  Fixpoint nnrc_count_tree (b:nnrc) : option nnrc :=
+    match b with
+    | NNRCUnop OpBag _ => Some (NNRCUnop OpBag (NNRCConst dunit))
+    | NNRCConst (dcoll nil) => Some b
+    | NNRCIf c b1 b2 => lift2 (NNRCIf c) (nnrc_count_tree b1) (nnrc_count_tree b2)
+    | NNRCEither e xl b1 xr b2 =>
+      lift2 (fun b1' b2' => NNRCEither e xl b1' xr b2') (nnrc_count_tree b1) (nnrc_count_tree b2)
+    | NNRCLet x e b1 => lift (NNRCLet x e) (nnrc_count_tree b1)
+    | _ => None
+    end.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

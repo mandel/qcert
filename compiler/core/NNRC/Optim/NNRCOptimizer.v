@@ -1146,6 +1146,90 @@ Section NNRCOptimizer.
   Definition tcount_over_flat_for_either_either_nil_step_correct {model:basic_model}
     := mkOptimizerStepModel tcount_over_flat_for_either_either_nil_step tcount_over_flat_for_either_either_nil_fun_correctness.  
 
+  (* count of a loop whose body is a tree of if/either/let with singleton or
+     empty bags at its leaves: the elements of the singletons are not used *)
+
+  (** [count(flatten { b | v in h })] is [count(flatten { b' | v in h })] when
+      [nnrc_count_tree b = Some b']. The rewrite is typed: it needs the
+      replaced elements to evaluate. It generalizes
+      [tcount_over_flat_for_either_if_nil_fun] and
+      [tcount_over_flat_for_either_either_nil_fun] to any tree.
+
+      Proved by [tcount_tree_fun_correctness], through
+      [tcount_over_flat_for_tree_arrow]. The result is no larger than the
+      argument ([tcount_tree_fun_size]). *)
+  Definition tcount_tree_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCUnop OpCount (NNRCUnop OpFlatten (NNRCFor v h b)) =>
+      match nnrc_count_tree b with
+      | Some b' => NNRCUnop OpCount (NNRCUnop OpFlatten (NNRCFor v h b'))
+      | None => e
+      end
+    | _ => e
+    end.
+
+  (* Three nested either then an if, as for an exists over joined tables *)
+  Example tcount_tree_nested_either {fruntime:foreign_runtime}
+          (h a b c t record:nnrc) (v xl xl2 xl3 xr:var) :
+    tcount_tree_fun
+      (♯count(♯flatten(NNRCFor v h
+         (NNRCEither a xl
+            (NNRCEither b xl2
+               (NNRCEither c xl3
+                  (NNRCIf t (‵{|record|}) ‵{||})
+                  xr ‵{||})
+               xr ‵{||})
+            xr ‵{||}))))
+    = ♯count(♯flatten(NNRCFor v h
+         (NNRCEither a xl
+            (NNRCEither b xl2
+               (NNRCEither c xl3
+                  (NNRCIf t (‵{|‵(dunit)|}) ‵{||})
+                  xr ‵{||})
+               xr ‵{||})
+            xr ‵{||}))).
+  Proof. reflexivity. Qed.
+
+  (* A single either over the result of a lookup *)
+  Example tcount_tree_single_either {fruntime:foreign_runtime} :
+    tcount_tree_fun
+      (♯count(♯flatten(NNRCFor "v" (NNRCGetConstant "t")
+         (NNRCEither (NNRCVar "v") "l"
+                     (‵{| NNRCUnop (OpRec "a") (NNRCVar "l") |})
+                     "r" ‵{||}))))
+    = ♯count(♯flatten(NNRCFor "v" (NNRCGetConstant "t")
+         (NNRCEither (NNRCVar "v") "l" (‵{|‵(dunit)|}) "r" ‵{||}))).
+  Proof. reflexivity. Qed.
+
+  Example tcount_tree_either_if_nil {fruntime:foreign_runtime}
+          (h e1 e11 e12:nnrc) (v xl xr:var) :
+    let e := ♯count(♯flatten(NNRCFor v h
+               (NNRCEither e1 xl (NNRCIf e11 (‵{|e12|}) ‵{||}) xr ‵{||}))) in
+    tcount_tree_fun e = tcount_over_flat_for_either_if_nil_fun e.
+  Proof. reflexivity. Qed.
+
+  Example tcount_tree_either_either_nil {fruntime:foreign_runtime}
+          (h e1 e11 e12:nnrc) (v xl xll xrr xr:var) :
+    let e := ♯count(♯flatten(NNRCFor v h
+               (NNRCEither e1 xl
+                           (NNRCEither e11 xll (‵{|e12|}) xrr ‵{||}) xr ‵{||}))) in
+    tcount_tree_fun e = tcount_over_flat_for_either_either_nil_fun e.
+  Proof. reflexivity. Qed.
+
+  (* A leaf that is neither a singleton nor empty: unchanged *)
+  Example tcount_tree_other_leaf {fruntime:foreign_runtime}
+          (h c e:nnrc) (v:var) :
+    let p := ♯count(♯flatten(NNRCFor v h (NNRCIf c (‵{|e|}) (NNRCVar v)))) in
+    tcount_tree_fun p = p.
+  Proof. reflexivity. Qed.
+
+  Example tcount_tree_let {fruntime:foreign_runtime}
+          (h d c e:nnrc) (v x:var) :
+    tcount_tree_fun
+      (♯count(♯flatten(NNRCFor v h (NNRCLet x d (NNRCIf c (‵{|e|}) ‵{||})))))
+    = ♯count(♯flatten(NNRCFor v h (NNRCLet x d (NNRCIf c (‵{|‵(dunit)|}) ‵{||})))).
+  Proof. reflexivity. Qed.
+
   (* if on a tree of if/either/let: the test is pushed to the leaves of the
      tree, where a constant leaf picks its branch.
 
