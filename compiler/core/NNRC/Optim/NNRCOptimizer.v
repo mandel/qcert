@@ -1216,10 +1216,10 @@ Section NNRCOptimizer.
      tree is checked for freshness again, and the renaming is computed only
      when there is a clash.
 
-     The next step proves [tif_tree_rename_fun_correctness]
-     ([tnnrc_rewrites_to e (tif_tree_rename_fun e)]) and
-     [tif_tree_rename_fun_untyped_correctness]
-     ([nnrc_eq e (tif_tree_rename_fun e)]). *)
+     [tif_tree_rename_fun_correctness] proves
+     [tnnrc_rewrites_to e (tif_tree_rename_fun e)] and
+     [tif_tree_rename_fun_untyped_correctness] proves
+     [nnrc_eq e (tif_tree_rename_fun e)]. *)
   Definition tif_tree_rename_fun {fruntime:foreign_runtime} (e:nnrc) :=
     match e with
     | NNRCIf t a b =>
@@ -1239,6 +1239,58 @@ Section NNRCOptimizer.
       else e
     | _ => e
     end.
+
+  Lemma tif_tree_rename_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tif_tree_rename_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_rename_fun; cbv zeta.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c
+    end; try reflexivity.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    match goal with
+    | |- context [nnrc_if_tree_push ?t' _ _] => transitivity (NNRCIf t' e2 e3)
+    end.
+    - apply tproper_NNRCIf; try reflexivity.
+      apply tunshadow_preserves_arrow.
+    - apply tnnrc_if_tree_push_arrow.
+      apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Lemma tif_tree_rename_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tif_tree_rename_fun e).
+  Proof.
+    destruct e; try reflexivity; unfold tif_tree_rename_fun; cbv zeta.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c
+    end; try reflexivity.
+    match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:Hguard
+    end; try reflexivity.
+    apply Bool.andb_true_iff in Hguard; destruct Hguard as [_ Hfresh].
+    apply Bool.negb_true_iff in Hfresh.
+    match goal with
+    | |- context [nnrc_if_tree_push ?t' _ _] => transitivity (NNRCIf t' e2 e3)
+    end.
+    - apply proper_NNRCIf; try reflexivity.
+      symmetry; apply nnrc_unshadow_preserves.
+    - apply nnrc_if_tree_push_eq.
+      apply nnrc_if_tree_binders_fresh; exact Hfresh.
+  Qed.
+
+  Definition tif_tree_rename_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "if/tree rename" (* name *)
+         "Rename the variables bound in the tree of a condition, then push the test to its leaves" (* description *)
+         "tif_tree_rename_fun" (* lemma name *)
+         tif_tree_rename_fun (* lemma *).
+
+  Definition tif_tree_rename_step_correct {model:basic_model}
+    := mkOptimizerStepModel tif_tree_rename_step tif_tree_rename_fun_correctness.
 
   (* A join condition whose binder "l2" hides the "l2" read by the then branch:
      the binder is renamed, and the branch still reads the outer "l2". *)
@@ -1587,6 +1639,7 @@ Section NNRCOptimizer.
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
           ; tif_tree_step
+          ; tif_tree_rename_step
           ; tlet_rec_fields_step
           ; teither_tree_step
           ; tfor_flatten_tree_step
@@ -1626,6 +1679,7 @@ Section NNRCOptimizer.
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
           ; tif_tree_step_correct
+          ; tif_tree_rename_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
