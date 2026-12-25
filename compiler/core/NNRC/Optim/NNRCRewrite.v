@@ -2230,6 +2230,92 @@ Section NNRCRewrite.
       reflexivity.
   Qed.
 
+  (** ** Conjunctions and factoring a disjunction *)
+
+  (** The first conjunct of a left-nested conjunction, and the rest when
+      there is one. *)
+  Fixpoint nnrc_and_head (e:nnrc) : nnrc * option nnrc :=
+    match e with
+    | NNRCBinop OpAnd e1 e2 =>
+      match nnrc_and_head e1 with
+      | (a, None) => (a, Some e2)
+      | (a, Some r) => (a, Some (NNRCBinop OpAnd r e2))
+      end
+    | _ => (e, None)
+    end.
+
+  Lemma nnrc_and_head_none e a :
+    nnrc_and_head e = (a, None) -> e = a.
+  Proof.
+    destruct e; simpl; try (intros H; inversion H; reflexivity).
+    destruct b; try (intros H; inversion H; reflexivity).
+    destruct (nnrc_and_head e1) as [? [?| ]]; discriminate.
+  Qed.
+
+  (** [(a and b) and c ≡ a and (b and c)] *)
+  Lemma nnrc_and_assoc a b c :
+    nnrc_eq (NNRCBinop OpAnd (NNRCBinop OpAnd a b) c)
+            (NNRCBinop OpAnd a (NNRCBinop OpAnd b c)).
+  Proof.
+    red; intros.
+    unfold nnrc_eval; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base a)) as [d1| ]; simpl; trivial.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base b)) as [d2| ]; simpl;
+      [ | destruct d1; reflexivity ].
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base c)) as [d3| ]; simpl;
+      destruct d1; destruct d2; simpl; trivial;
+        try (destruct d3; simpl; trivial).
+    rewrite andb_assoc; reflexivity.
+  Qed.
+
+  (** A conjunction is its first conjunct and the rest. *)
+  Lemma nnrc_and_head_eq e a r :
+    nnrc_and_head e = (a, Some r) ->
+    nnrc_eq e (NNRCBinop OpAnd a r).
+  Proof.
+    revert a r.
+    induction e; simpl; try discriminate.
+    destruct b; try discriminate.
+    intros a r.
+    destruct (nnrc_and_head e1) as [x [y| ]] eqn:Hhead;
+      intros H; inversion H; subst; clear H.
+    - rewrite (IHe1 _ _ eq_refl) at 1.
+      apply nnrc_and_assoc.
+    - apply nnrc_and_head_none in Hhead; subst.
+      reflexivity.
+  Qed.
+
+  (** [(x and a) or (y and a) ≡ (x or y) and a] *)
+  Lemma nnrc_or_and_factor_r x y a :
+    nnrc_eq (NNRCBinop OpOr (NNRCBinop OpAnd x a) (NNRCBinop OpAnd y a))
+            (NNRCBinop OpAnd (NNRCBinop OpOr x y) a).
+  Proof.
+    red; intros.
+    unfold nnrc_eval; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base x)) as [d1| ]; simpl; trivial.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base a)) as [d3| ]; simpl;
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base y)) as [d2| ]; simpl;
+        destruct d1; trivial;
+          try (destruct d2; simpl; trivial);
+          try (destruct d3; simpl; trivial).
+    rewrite andb_orb_distrib_l; reflexivity.
+  Qed.
+
+  (** [(a and x) or (a and y) ≡ a and (x or y)] *)
+  Lemma nnrc_or_and_factor_l a x y :
+    nnrc_eq (NNRCBinop OpOr (NNRCBinop OpAnd a x) (NNRCBinop OpAnd a y))
+            (NNRCBinop OpAnd a (NNRCBinop OpOr x y)).
+  Proof.
+    red; intros.
+    unfold nnrc_eval; simpl.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base a)) as [d1| ]; simpl; trivial.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base x)) as [d2| ]; simpl; trivial.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base y)) as [d3| ]; simpl;
+      destruct d1; destruct d2; simpl; trivial;
+        try (destruct d3; simpl; trivial).
+    rewrite andb_orb_distrib_r; reflexivity.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

@@ -2103,6 +2103,66 @@ Section TNNRCRewrite.
       + assumption.
   Qed.
 
+  (** ** Factoring a disjunction of conjunctions
+      (typed versions of [nnrc_and_head_eq] and [nnrc_or_and_factor_*]) *)
+
+  Lemma tnnrc_and_assoc_arrow a b c :
+    tnnrc_rewrites_to (NNRCBinop OpAnd (NNRCBinop OpAnd a b) c)
+                      (NNRCBinop OpAnd a (NNRCBinop OpAnd b c)).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_and_assoc.
+    - intros.
+      nnrc_inverter.
+      repeat (econstructor; eauto 2).
+  Qed.
+
+  Lemma tnnrc_and_head_arrow e a r :
+    nnrc_and_head e = (a, Some r) ->
+    tnnrc_rewrites_to e (NNRCBinop OpAnd a r).
+  Proof.
+    revert a r.
+    induction e; simpl; try discriminate.
+    destruct b; try discriminate.
+    intros a r.
+    destruct (nnrc_and_head e1) as [x [y| ]] eqn:Hhead;
+      intros H; inversion H; subst; clear H.
+    - rewrite (IHe1 _ _ eq_refl) at 1.
+      apply tnnrc_and_assoc_arrow.
+    - apply nnrc_and_head_none in Hhead; subst.
+      reflexivity.
+  Qed.
+
+  Lemma tnnrc_or_and_factor_r_arrow x y a :
+    tnnrc_rewrites_to
+      (NNRCBinop OpOr (NNRCBinop OpAnd x a) (NNRCBinop OpAnd y a))
+      (NNRCBinop OpAnd (NNRCBinop OpOr x y) a).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_or_and_factor_r.
+    - intros.
+      nnrc_inverter.
+      repeat match goal with
+             | H : binary_op_type _ _ _ _ |- _ => inversion H; clear H; subst
+             end.
+      repeat (econstructor; eauto 2).
+  Qed.
+
+  Lemma tnnrc_or_and_factor_l_arrow a x y :
+    tnnrc_rewrites_to
+      (NNRCBinop OpOr (NNRCBinop OpAnd a x) (NNRCBinop OpAnd a y))
+      (NNRCBinop OpAnd a (NNRCBinop OpOr x y)).
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_or_and_factor_l.
+    - intros.
+      nnrc_inverter.
+      repeat match goal with
+             | H : binary_op_type _ _ _ _ |- _ => inversion H; clear H; subst
+             end.
+      repeat (econstructor; eauto 2).
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
