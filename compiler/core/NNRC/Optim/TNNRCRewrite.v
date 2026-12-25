@@ -1107,6 +1107,57 @@ Section TNNRCRewrite.
           match_destr_in eqq.
   Qed.
 
+  (* count({ b | x in s }) ≡ count(s)
+
+     Only with types: the body is typed, so it evaluates on every element of
+     the collection, and the result has as many elements as the collection.
+     Without types this is false, as a body may fail: see the example next to
+     [tcount_over_for_fun]. *)
+  Lemma tcount_over_for_arrow (x:var) (s b:nnrc) :
+    tnnrc_rewrites_to (NNRCUnop OpCount (NNRCFor x s b)) (NNRCUnop OpCount s).
+  Proof.
+    intros τcenv τenv τout ty.
+    unfold nnrc_type in ty; simpl in ty; invcs ty.
+    match goal with [H:unary_op_type _ _ _ |- _] => invcs H end.
+    match goal with [H:nnrc_core_type _ _ (NNRCFor _ _ _) _ |- _] => invcs H end.
+    rtype_equalizer; subst.
+    match goal with
+    | [Hs:nnrc_core_type _ _ (nnrc_to_nnrc_base s) _,
+       Hb:nnrc_core_type _ _ (nnrc_to_nnrc_base b) _ |- _] =>
+      rename Hs into tys, Hb into tyb
+    end.
+    split.
+    - unfold nnrc_type; simpl.
+      econstructor; [apply type_OpCount|exact tys].
+    - intros cenv env bc be.
+      unfold nnrc_eval; simpl.
+      destruct (@typed_nnrc_core_yields_typed_data _ _ _ cenv env _ _ bc be tys)
+        as [d [evs dt]].
+      rewrite evs.
+      invcs dt; rtype_equalizer; subst.
+      match goal with
+      | [H:Forall _ ?dl |- _] => rename H into dtl, dl into l
+      end.
+      assert (body:exists l', lift_map
+                           (fun d1 => nnrc_core_eval brand_relation_brands cenv
+                                                  ((x,d1)::env) (nnrc_to_nnrc_base b)) l
+                         = Some l'
+                         /\ length l' = length l).
+      { clear evs.
+        induction dtl as [|d1 l dt1 dtl IHl]; simpl.
+        - exists nil; split; reflexivity.
+        - assert (be1:bindings_type ((x,d1)::env) ((x,τ₁)::τenv))
+            by (constructor; simpl; auto).
+          destruct (@typed_nnrc_core_yields_typed_data _ _ _ cenv _ _ _ bc be1 tyb)
+            as [d2 [ev2 _]].
+          destruct IHl as [l' [evl len]].
+          rewrite ev2, evl; simpl.
+          exists (d2::l'); simpl; auto. }
+      destruct body as [l' [evl len]].
+      rewrite evl; simpl.
+      unfold bcount; rewrite len; reflexivity.
+  Qed.
+
   (****************
    * OpRecProject *
    ****************)
