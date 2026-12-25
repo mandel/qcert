@@ -1205,6 +1205,98 @@ Section NNRCOptimizer.
   Definition tif_tree_step_correct {model:basic_model}
     := mkOptimizerStepModel tif_tree_step tif_tree_fun_correctness.
 
+  (* "if/tree" after renaming the variables bound in the tree of the condition,
+     for the case where "if/tree" is refused only because one of them is free
+     in a branch.
+
+     if (either x (l2 -> l2 = z) (r -> false)) then l2 else {}
+     is either x (l2$0 -> if l2$0 = z then l2 else {}) (r -> {}).
+
+     Where there is no such clash, the term is left to "if/tree". The renamed
+     tree is checked for freshness again, and the renaming is computed only
+     when there is a clash.
+
+     The next step proves [tif_tree_rename_fun_correctness]
+     ([tnnrc_rewrites_to e (tif_tree_rename_fun e)]) and
+     [tif_tree_rename_fun_untyped_correctness]
+     ([nnrc_eq e (tif_tree_rename_fun e)]). *)
+  Definition tif_tree_rename_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCIf t a b =>
+      let clash t0 :=
+          existsb
+            (fun v => if in_dec string_dec v (nnrc_free_vars a ++ nnrc_free_vars b)
+                      then true else false)
+            (nnrc_if_tree_binders t0) in
+      if nnrc_if_tree_root t && clash t
+      then
+        let t' := unshadow_simpl (nnrc_free_vars a ++ nnrc_free_vars b) t in
+        if (Nat.leb (fst (nnrc_if_tree_leaves t')) 1 || nnrc_if_tree_small a)
+           && (Nat.leb (snd (nnrc_if_tree_leaves t')) 1 || nnrc_if_tree_small b)
+           && negb (clash t')
+        then nnrc_if_tree_push t' a b
+        else e
+      else e
+    | _ => e
+    end.
+
+  (* A join condition whose binder "l2" hides the "l2" read by the then branch:
+     the binder is renamed, and the branch still reads the outer "l2". *)
+  Example tif_tree_rename_fun_clash {fruntime:foreign_runtime} :
+    tif_tree_rename_fun
+      (NNRCIf
+         (NNRCEither (NNRCVar "A")
+                     "l2" (NNRCEither (NNRCVar "B")
+                                      "l1" (NNRCBinop OpEqual (NNRCVar "l2") (NNRCVar "l1"))
+                                      "r1" (NNRCConst (dbool false)))
+                     "r1" (NNRCConst (dbool false)))
+         (NNRCUnop OpBag (NNRCVar "l2"))
+         (NNRCConst (dcoll nil)))
+    = NNRCEither (NNRCVar "A")
+                 "l2$0" (NNRCEither (NNRCVar "B")
+                                    "l1" (NNRCIf (NNRCBinop OpEqual (NNRCVar "l2$0") (NNRCVar "l1"))
+                                                 (NNRCUnop OpBag (NNRCVar "l2"))
+                                                 (NNRCConst (dcoll nil)))
+                                    "r1" (NNRCConst (dcoll nil)))
+                 "r1" (NNRCConst (dcoll nil)).
+  Proof.
+    vm_compute; reflexivity.
+  Qed.
+
+  (* Without a clash, the term is left to "if/tree". *)
+  Example tif_tree_rename_fun_no_clash {fruntime:foreign_runtime} :
+    let e :=
+        NNRCIf
+          (NNRCEither (NNRCVar "A")
+                      "l2" (NNRCBinop OpEqual (NNRCVar "l2") (NNRCVar "z"))
+                      "r1" (NNRCConst (dbool false)))
+          (NNRCUnop OpBag (NNRCVar "y"))
+          (NNRCConst (dcoll nil)) in
+    tif_tree_rename_fun e = e
+    /\ tif_tree_fun e
+       = NNRCEither (NNRCVar "A")
+                    "l2" (NNRCIf (NNRCBinop OpEqual (NNRCVar "l2") (NNRCVar "z"))
+                                 (NNRCUnop OpBag (NNRCVar "y"))
+                                 (NNRCConst (dcoll nil)))
+                    "r1" (NNRCConst (dcoll nil)).
+  Proof.
+    vm_compute; split; reflexivity.
+  Qed.
+
+  (* A large then branch is not copied to the two tests of the renamed tree. *)
+  Example tif_tree_rename_fun_large_branch {fruntime:foreign_runtime} :
+    let e :=
+        NNRCIf
+          (NNRCEither (NNRCVar "A")
+                      "l2" (NNRCBinop OpEqual (NNRCVar "l2") (NNRCVar "z"))
+                      "r1" (NNRCBinop OpEqual (NNRCVar "r1") (NNRCVar "z")))
+          (NNRCBinop OpBagUnion (NNRCUnop OpBag (NNRCVar "l2")) (NNRCUnop OpBag (NNRCVar "y")))
+          (NNRCConst (dcoll nil)) in
+    tif_tree_rename_fun e = e.
+  Proof.
+    vm_compute; reflexivity.
+  Qed.
+
   (* let of a record that is only read field by field: one let per field.
 
      let x = [f1:v1] ⊕ … ⊕ [fn:vn] in body becomes
