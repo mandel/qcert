@@ -167,6 +167,7 @@ let binary_op_to_sexp (b:BinaryOperators.binary_op) : sexp =
   | OpBagMax -> STerm ("OpBagMax",[])
   | OpBagNth -> STerm ("OpBagNth",[])
   | OpContains -> STerm ("OpContains",[])
+  | OpBagLookup s -> STerm ("OpBagLookup",[coq_string_to_sstring s])
   | OpStringConcat -> STerm ("OpStringConcat",[])
   | OpStringJoin -> STerm ("OpStringJoin",[])
   | OpForeignBinary fbop -> SString (Pretty_common.string_of_foreign_binary_op (Obj.magic fbop))
@@ -194,6 +195,7 @@ let sexp_to_binary_op (se:sexp) : BinaryOperators.binary_op =
   | STerm ("OpBagMax",[]) -> OpBagMax
   | STerm ("OpBagNth",[]) -> OpBagNth
   | STerm ("OpContains",[]) -> OpContains
+  | STerm ("OpBagLookup",[se']) -> OpBagLookup (sstring_to_coq_string se')
   | STerm ("OpStringConcat",[]) -> OpStringConcat
   | STerm ("OpStringJoin",[]) -> OpStringJoin
   | SString fbop -> OpForeignBinary (Obj.magic (Pretty_common.foreign_binary_op_of_string fbop))
