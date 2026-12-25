@@ -57,20 +57,14 @@ Section ImpEJsonOptimizer.
   Qed.
 
   Definition imp_ejson_optim_top (q:@imp_ejson foreign_ejson_model foreign_ejson_runtime_op) : imp_ejson :=
-    imp_ejson_block_rewrite
-      nooptims
-      q.
+    imp_ejson_rec_literal_optim q.
 
   Section Correctness.
     Lemma imp_ejson_optim_top_correct h (σ : list (string * ejson)) (q:imp_ejson) :
         imp_ejson_eval_top_on_ejson h σ q =
         imp_ejson_eval_top_on_ejson h σ (imp_ejson_optim_top q).
     Proof.
-      unfold imp_ejson_eval_top_on_ejson.
-      unfold imp_ejson_optim_top.
-      rewrite (imp_ejson_block_rewrite_correct nooptims).
-      reflexivity.
-      apply nooptims_correct.
+      apply imp_ejson_rec_literal_optim_correct.
     Qed.
       
   End Correctness.
