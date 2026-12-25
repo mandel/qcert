@@ -2230,6 +2230,45 @@ Section NNRCRewrite.
       reflexivity.
   Qed.
 
+
+  (** Trees of which only the number of elements matters.
+
+      [nnrc_count_tree b] is [b] with unit for the element of each singleton
+      bag at a leaf, when [b] is a tree of [if], [either] and [let] whose
+      leaves are singleton bags or the empty bag, and [None] otherwise. The
+      conditions, the scrutinees and the let-bound expressions are kept. *)
+  Fixpoint nnrc_count_tree (b:nnrc) : option nnrc :=
+    match b with
+    | NNRCUnop OpBag _ => Some (NNRCUnop OpBag (NNRCConst dunit))
+    | NNRCConst (dcoll nil) => Some b
+    | NNRCIf c b1 b2 => lift2 (NNRCIf c) (nnrc_count_tree b1) (nnrc_count_tree b2)
+    | NNRCEither e xl b1 xr b2 =>
+      lift2 (fun b1' b2' => NNRCEither e xl b1' xr b2') (nnrc_count_tree b1) (nnrc_count_tree b2)
+    | NNRCLet x e b1 => lift (NNRCLet x e) (nnrc_count_tree b1)
+    | _ => None
+    end.
+
+  (** Two loops whose bodies compute collections of the same length on each
+      element of the source have flattened results of the same length. *)
+  Lemma nnrc_count_tree_flatten_length {A} (f g:A -> option data) (l:list A) :
+    (forall x, In x l ->
+               exists r r', f x = Some (dcoll r) /\ g x = Some (dcoll r')
+                            /\ length r = length r') ->
+    exists s s' r r',
+      lift_map f l = Some s /\ lift_map g l = Some s'
+      /\ oflatten s = Some r /\ oflatten s' = Some r' /\ length r = length r'.
+  Proof.
+    induction l; intros H.
+    - exists nil, nil, nil, nil; simpl; repeat split; reflexivity.
+    - destruct (H a (or_introl eq_refl)) as [r1 [r1' [e1 [e1' len1]]]].
+      destruct IHl as [s [s' [r [r' [es [es' [er [er' len]]]]]]]].
+      { intros; apply H; simpl; auto. }
+      exists (dcoll r1 :: s), (dcoll r1' :: s'), (r1 ++ r), (r1' ++ r').
+      simpl; rewrite e1, e1', es, es'.
+      repeat split; try (apply oflatten_cons; assumption).
+      repeat rewrite app_length; congruence.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

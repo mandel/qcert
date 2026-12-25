@@ -2103,6 +2103,139 @@ Section TNNRCRewrite.
       + assumption.
   Qed.
 
+  (** Where [b] is a collection, [nnrc_count_tree b] is a collection of units,
+      in the same environment, of the same length. *)
+  Lemma nnrc_count_tree_typed τcenv b b' :
+    nnrc_count_tree b = Some b' ->
+    forall τenv τ,
+      nnrc_type τcenv τenv b (Coll τ) ->
+      nnrc_type τcenv τenv b' (Coll Unit) /\
+      (forall cenv env,
+          bindings_type cenv τcenv ->
+          bindings_type env τenv ->
+          exists r r',
+            @nnrc_eval _ brand_relation_brands cenv env b = Some (dcoll r)
+            /\ @nnrc_eval _ brand_relation_brands cenv env b' = Some (dcoll r')
+            /\ length r = length r').
+  Proof.
+    intros Hb; revert b' Hb.
+    induction b; intros b' Hb τenv τ Ht; simpl in Hb; try discriminate.
+    - (* constant: the empty bag *)
+      destruct d; try discriminate.
+      destruct l; try discriminate.
+      invcs Hb.
+      split.
+      + unfold nnrc_type; simpl.
+        constructor.
+        apply dtcoll; apply Forall_nil.
+      + intros cenv env _ _.
+        exists (@nil data), (@nil data).
+        repeat split.
+    - (* singleton bag *)
+      destruct u; try discriminate.
+      invcs Hb.
+      unfold nnrc_type in Ht; simpl in Ht; nnrc_core_inverter.
+      split.
+      + unfold nnrc_type; simpl.
+        repeat (econstructor; simpl).
+      + intros cenv env Hc He.
+        destruct (typed_nnrc_yields_typed_data _ _ _ b Hc He H4) as [x [ex _]].
+        unfold nnrc_eval in *; simpl; rewrite ex; simpl.
+        exists (x::nil), (dunit::nil).
+        repeat split.
+    - (* let *)
+      destruct (nnrc_count_tree b2) as [b2'| ] eqn:E2; try discriminate.
+      invcs Hb.
+      unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+      destruct (IHb2 _ eq_refl ((v,τ₁)::τenv) τ H5) as [T2 S2].
+      split.
+      + unfold nnrc_type; simpl.
+        econstructor; [eassumption| exact T2].
+      + intros cenv env Hc He.
+        destruct (typed_nnrc_yields_typed_data _ _ _ b1 Hc He H4) as [x [ex tx]].
+        destruct (S2 cenv ((v,x)::env) Hc) as [r [r' [er [er' len]]]].
+        { constructor; [split; trivial| assumption]. }
+        exists r, r'.
+        unfold nnrc_eval in *; simpl; rewrite ex; simpl.
+        auto.
+    - (* if *)
+      destruct (nnrc_count_tree b2) as [b2'| ] eqn:E2; try discriminate.
+      destruct (nnrc_count_tree b3) as [b3'| ] eqn:E3; try discriminate.
+      invcs Hb.
+      unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+      destruct (IHb2 _ eq_refl τenv τ H5) as [T2 S2].
+      destruct (IHb3 _ eq_refl τenv τ H6) as [T3 S3].
+      split.
+      + unfold nnrc_type; simpl.
+        constructor; [assumption| exact T2| exact T3].
+      + intros cenv env Hc He.
+        destruct (typed_nnrc_yields_typed_data _ _ _ b1 Hc He H3) as [x [ex tx]].
+        dtype_inverter.
+        destruct (S2 cenv env Hc He) as [r2 [r2' [er2 [er2' len2]]]].
+        destruct (S3 cenv env Hc He) as [r3 [r3' [er3 [er3' len3]]]].
+        unfold nnrc_eval in *; simpl; rewrite ex; simpl.
+        match goal with |- context [if ?c then _ else _] => destruct c end; eauto.
+    - (* either *)
+      destruct (nnrc_count_tree b2) as [b2'| ] eqn:E2; try discriminate.
+      destruct (nnrc_count_tree b3) as [b3'| ] eqn:E3; try discriminate.
+      invcs Hb.
+      unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+      destruct (IHb2 _ eq_refl ((v,τl)::τenv) τ H7) as [T2 S2].
+      destruct (IHb3 _ eq_refl ((v0,τr)::τenv) τ H8) as [T3 S3].
+      split.
+      + unfold nnrc_type; simpl.
+        econstructor; [eassumption| exact T2| exact T3].
+      + intros cenv env Hc He.
+        destruct (typed_nnrc_yields_typed_data _ _ _ b1 Hc He H6) as [x [ex tx]].
+        invcs tx; rtype_equalizer; subst.
+        * destruct (S2 cenv ((v,d)::env) Hc) as [r [r' [er [er' len]]]].
+          { constructor; [split; trivial| assumption]. }
+          exists r, r'.
+          unfold nnrc_eval in *; simpl; rewrite ex; simpl.
+          auto.
+        * destruct (S3 cenv ((v0,d)::env) Hc) as [r [r' [er [er' len]]]].
+          { constructor; [split; trivial| assumption]. }
+          exists r, r'.
+          unfold nnrc_eval in *; simpl; rewrite ex; simpl.
+          auto.
+  Qed.
+
+  (* count(flatten { b | v in h }) ⇒ count(flatten { b' | v in h }) where b'
+     is b with unit for the element of its singleton leaves *)
+  Lemma tcount_over_flat_for_tree_arrow v h b b' :
+    nnrc_count_tree b = Some b' ->
+    tnnrc_rewrites_to
+      (♯count(♯flatten(NNRCFor v h b)))
+      (♯count(♯flatten(NNRCFor v h b'))).
+  Proof.
+    intros Hb τcenv τenv τ Ht.
+    unfold nnrc_type in Ht; simpl in Ht; nnrc_core_inverter.
+    destruct (nnrc_count_tree_typed τcenv b b' Hb _ _ H8) as [T2 S2].
+    split.
+    - unfold nnrc_type; simpl.
+      invcs H2.
+      econstructor; [apply type_OpCount| ].
+      econstructor; [apply type_OpFlatten| ].
+      econstructor; [eassumption| exact T2].
+    - intros cenv env Hc He.
+      destruct (typed_nnrc_yields_typed_data _ _ _ h Hc He H7) as [x [ex tx]].
+      dtype_inverter.
+      assert (Fl: Forall (fun d => d ▹ τ₁1) x)
+        by (invcs tx; rtype_equalizer; subst; assumption).
+      rewrite Forall_forall in Fl.
+      unfold nnrc_eval in *; simpl; rewrite ex; simpl.
+      destruct (nnrc_count_tree_flatten_length
+                  (fun d => nnrc_core_eval brand_relation_brands cenv ((v,d)::env) (nnrc_to_nnrc_base b))
+                  (fun d => nnrc_core_eval brand_relation_brands cenv ((v,d)::env) (nnrc_to_nnrc_base b'))
+                  x) as [s [s' [r [r' [es [es' [er [er' len]]]]]]]].
+      { intros d ind.
+        apply (S2 cenv ((v,d)::env) Hc).
+        constructor; [split; [reflexivity| apply Fl; assumption]| assumption]. }
+      rewrite es, es'; simpl.
+      rewrite er, er'; simpl.
+      unfold bcount; rewrite len; reflexivity.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
