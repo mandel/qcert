@@ -573,6 +573,40 @@ let mixed_sequence () =
   done;
   line [ ("label", quote "mixed use") ]
 
+(* bagLookup only scans a bag of fewer than 8 elements, and records nothing:
+   arrays that start below that length and grow past it one element at a time,
+   each collection looked up several times on the same field, and tested by
+   contains, before or after. *)
+let short_sequence () =
+  let values =
+    few 3 (fun () ->
+      pick [ Coq_ejbigint 0; Coq_ejbigint 1; Coq_ejstring "1"; Coq_ejbool true; Coq_ejnull ])
+  in
+  let row = rows values in
+  let present = few 4 row in
+  let size = if chance 60 then 7 else int 7 in
+  let call, union, any, line = shared (repeat size present) in
+  let key = field () in
+  let lookup on = ignore (call on EJsonRuntimeBagLookup [ key; values () ]) in
+  let test on =
+    let v = if chance 70 then present () else row () in
+    ignore (call ~before:[ v ] on EJsonRuntimeContains [])
+  in
+  let first, second = if chance 50 then (lookup, test) else (test, lookup) in
+  let search on = first on; first on; second on; second on; first on in
+  search 0;
+  (* each union appends to the array of the previous one, in place *)
+  for last = 1 to 5 do
+    union (last - 1) [ present () ];
+    search last;
+    search (any ())
+  done;
+  (* appends in place or copies, depending on the collection *)
+  union (any ()) (repeat (1 + int 3) present);
+  search 6;
+  search (any ());
+  line [ ("label", quote "short bags") ]
+
 let large_cases = 100
 
 let large_case op args =
@@ -597,4 +631,5 @@ let () =
     print_endline (large_case EJsonRuntimeGroupBy (large_group_by ()))
   done;
   for _ = 1 to cases_per_operator do print_endline (contains_sequence ()) done;
-  for _ = 1 to cases_per_operator do print_endline (mixed_sequence ()) done
+  for _ = 1 to cases_per_operator do print_endline (mixed_sequence ()) done;
+  for _ = 1 to cases_per_operator do print_endline (short_sequence ()) done

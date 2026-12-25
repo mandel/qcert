@@ -26,14 +26,16 @@ node _build/default/runtimes/javascript/test/check.js \
   _build/default/runtimes/javascript/test/cases.jsonl --all
 ```
 
-`bagLookup` and `contains` keep an index of the arrays they search more than once
-(`contains` only for bags of 8 elements or more): the first lookup of a field, or
-the first test, only records that it happened.  One call on a fresh array does
-not exercise the index.  Some cases are therefore sequences of calls (`sequence`,
-`contains_sequence` and `mixed_sequence` in `gen.ml`): lookups, tests of
-membership, or both, in collections that share an array, which `union` extends in
-place between calls, so that the older collections become prefixes of an array
-that is partly indexed.  Every expected result comes from the Rocq operator.
+`bagLookup` and `contains` keep an index of the arrays they search more than once,
+for bags of 8 elements or more (shorter ones are only scanned): the first lookup
+of a field, or the first test, only records that it happened.  One call on a
+fresh array does not exercise the index.  Some cases are therefore sequences of
+calls (`sequence`, `contains_sequence`, `mixed_sequence` and `short_sequence` in
+`gen.ml`): lookups, tests of membership, or both, in collections that share an
+array, which `union` extends in place between calls, so that the older
+collections become prefixes of an array that is partly indexed.  In
+`short_sequence` the array grows one element at a time across the length from
+which it is indexed.  Every expected result comes from the Rocq operator.
 
 `distinct` and `groupBy` use a table of keys instead of comparing all pairs; the
 cases labelled `large` give them bags of a few hundred elements with many
