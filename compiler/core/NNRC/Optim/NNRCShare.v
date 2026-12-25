@@ -34,6 +34,8 @@ Require Import NNRCSystem.
 Require Import cNNRCVars.
 Require Import cNNRCShadow.
 Require Import TNNRCEq.
+Require Import NNRCShadow.
+Require Import TNNRCShadow.
 Require Import NNRCRewriteUtil.
 
 Section NNRCShare.
@@ -304,5 +306,449 @@ Section NNRCShare.
       nnrc_share_rigid (NNRCUnop OpLeft (NNRCVar "x")) = false.
     Proof. reflexivity. Qed.
   End examples.
+
+  (** ** Evaluation *)
+  Section eval.
+    Context {fruntime:foreign_runtime}.
+
+    (** Under a binder of [x] the variable [s], bound to the value of [E], can
+        be added to the environment. *)
+    Lemma nnrc_share_replace_eval h cenv s E d e :
+      ~ In s (nnrc_free_vars e) ->
+      ~ In s (nnrc_bound_vars e) ->
+      forall env,
+        @nnrc_eval _ h cenv env E = Some d ->
+        @nnrc_eval _ h cenv ((s,d)::env) (nnrc_share_replace s E e)
+        = @nnrc_eval _ h cenv env e.
+    Proof.
+      assert (drop: forall a env, ~ In s (nnrc_free_vars a) ->
+                 @nnrc_eval _ h cenv ((s,d)::env) a = @nnrc_eval _ h cenv env a)
+        by (intros a env nin; exact (nnrc_eval_remove_free_env nil s d env a nin)).
+      (* the body of a binder *)
+      assert (under: forall x a,
+                 x <> s ->
+                 ~ In s (nnrc_free_vars a) ->
+                 (forall env,
+                     @nnrc_eval _ h cenv env E = Some d ->
+                     @nnrc_eval _ h cenv ((s,d)::env) (nnrc_share_replace s E a)
+                     = @nnrc_eval _ h cenv env a) ->
+                 forall v env,
+                   @nnrc_eval _ h cenv env E = Some d ->
+                   @nnrc_eval _ h cenv ((x,v)::(s,d)::env)
+                              (if nnrc_share_mem x (nnrc_free_vars E) then a
+                               else nnrc_share_replace s E a)
+                   = @nnrc_eval _ h cenv ((x,v)::env) a).
+      { intros x a neq nin IH v env evE.
+        rewrite (nnrc_eval_swap_neq nil x v s d env _ neq); simpl app.
+        unfold nnrc_share_mem; destruct (in_dec string_dec x (nnrc_free_vars E)) as [ | nfx].
+        - apply drop; exact nin.
+        - apply IH.
+          rewrite <- evE.
+          exact (nnrc_eval_remove_free_env nil x v env E nfx). }
+      induction e; intros nfree nbound env evE; cbn [nnrc_share_replace];
+        match goal with
+        | |- context [match ?c with left _ => NNRCVar s | right _ => _ end] =>
+          destruct c as [eqE | _]
+        end;
+        try (rewrite eqE, evE; unfold nnrc_eval; simpl;
+             match goal with
+             | |- context [if ?c then _ else _] => destruct c; [reflexivity | congruence]
+             end);
+        try (apply drop; exact nfree);
+        simpl in nfree, nbound;
+        repeat rewrite in_app_iff in nfree;
+        repeat (rewrite in_app_iff in nbound || simpl in nbound).
+      - (* binop *)
+        specialize (IHe1 ltac:(tauto) ltac:(tauto) env evE).
+        specialize (IHe2 ltac:(tauto) ltac:(tauto) env evE).
+        unfold nnrc_eval in *; simpl; rewrite IHe1, IHe2; reflexivity.
+      - (* unop *)
+        specialize (IHe nfree nbound env evE).
+        unfold nnrc_eval in *; simpl; rewrite IHe; reflexivity.
+      - (* let *)
+        assert (neq: v <> s) by tauto.
+        assert (nin2: ~ In s (nnrc_free_vars e2))
+          by (intro; apply nfree; right; apply remove_in_neq; congruence).
+        specialize (IHe1 ltac:(tauto) ltac:(tauto) env evE).
+        pose proof (fun w => under v e2 neq nin2 (IHe2 nin2 ltac:(tauto)) w env evE) as B.
+        unfold nnrc_eval in *; simpl; rewrite IHe1.
+        destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1)); [apply B | reflexivity].
+      - (* for *)
+        assert (neq: v <> s) by tauto.
+        assert (nin2: ~ In s (nnrc_free_vars e2))
+          by (intro; apply nfree; right; apply remove_in_neq; congruence).
+        specialize (IHe1 ltac:(tauto) ltac:(tauto) env evE).
+        pose proof (fun w => under v e2 neq nin2 (IHe2 nin2 ltac:(tauto)) w env evE) as B.
+        unfold nnrc_eval in *; simpl; rewrite IHe1.
+        destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1))
+          as [ [ | | | | | l | | | | | ] | ]; trivial.
+        f_equal; apply lift_map_ext; intros w _; apply B.
+      - (* if *)
+        specialize (IHe1 ltac:(tauto) ltac:(tauto) env evE).
+        specialize (IHe2 ltac:(tauto) ltac:(tauto) env evE).
+        specialize (IHe3 ltac:(tauto) ltac:(tauto) env evE).
+        unfold nnrc_eval in *; simpl; rewrite IHe1, IHe2, IHe3; reflexivity.
+      - (* either *)
+        assert (neq1: v <> s) by tauto.
+        assert (neq2: v0 <> s) by tauto.
+        assert (nin2: ~ In s (nnrc_free_vars e2))
+          by (intro; apply nfree; right; left; apply remove_in_neq; congruence).
+        assert (nin3: ~ In s (nnrc_free_vars e3))
+          by (intro; apply nfree; right; right; apply remove_in_neq; congruence).
+        specialize (IHe1 ltac:(tauto) ltac:(tauto) env evE).
+        pose proof (fun w => under v e2 neq1 nin2 (IHe2 nin2 ltac:(tauto)) w env evE) as B2.
+        pose proof (fun w => under v0 e3 neq2 nin3 (IHe3 nin3 ltac:(tauto)) w env evE) as B3.
+        unfold nnrc_eval in *; simpl; rewrite IHe1.
+        destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base e1))
+          as [ [ | | | | | | | | | | ] | ]; trivial.
+    Qed.
+  End eval.
+
+  (** ** Typing *)
+  Section typing.
+    Context {m:basic_model}.
+    Local Open Scope list_scope.
+
+    Lemma nnrc_share_fixed_unop_unique u τ₁ τ₂ τ₁' τ₂' :
+      nnrc_share_fixed_unop u = true ->
+      unary_op_type u τ₁ τ₁' -> unary_op_type u τ₂ τ₂' -> τ₁' = τ₂'.
+    Proof.
+      intros fixed typ1 typ2.
+      destruct u; simpl in fixed; try discriminate;
+        inversion typ1; subst; inversion typ2; subst; reflexivity.
+    Qed.
+
+    Lemma nnrc_share_det_unop_unique u τ τ₁ τ₂ :
+      nnrc_share_det_unop u = true ->
+      unary_op_type u τ τ₁ -> unary_op_type u τ τ₂ -> τ₁ = τ₂.
+    Proof.
+      intros det typ1 typ2.
+      destruct u; simpl in det; try discriminate;
+        inversion typ1; subst; inversion typ2; subst.
+      all: repeat match goal with
+                  | H : map _ _ = map _ _ |- _ => apply map_rtype_fequal in H
+                  | H : proj1_sig _ = proj1_sig _ |- _ => apply rtype_fequal in H
+                  end;
+        subst; try (apply rtype_fequal; reflexivity); try congruence.
+      (* unbrand: the brands are equal up to their canonical form *)
+      rewrite <- (brands_type_of_canon bs), <- (brands_type_of_canon bs0); congruence.
+    Qed.
+
+    Lemma nnrc_share_fixed_binop_unique b a₁ a₂ b₁ b₂ τ₁ τ₂ :
+      nnrc_share_fixed_binop b = true ->
+      binary_op_type b a₁ a₂ τ₁ -> binary_op_type b b₁ b₂ τ₂ -> τ₁ = τ₂.
+    Proof.
+      intros fixed typ1 typ2.
+      destruct b; simpl in fixed; try discriminate;
+        inversion typ1; subst; inversion typ2; subst; reflexivity.
+    Qed.
+
+    Lemma nnrc_share_det_left_binop_unique b a a₁ a₂ τ₁ τ₂ :
+      nnrc_share_det_left_binop b = true ->
+      binary_op_type b a a₁ τ₁ -> binary_op_type b a a₂ τ₂ -> τ₁ = τ₂.
+    Proof.
+      intros det typ1 typ2.
+      destruct b; simpl in det; try discriminate;
+        inversion typ1; subst; inversion typ2; subst;
+          repeat match goal with
+                 | H : proj1_sig _ = proj1_sig _ |- _ => apply rtype_fequal in H
+                 end;
+          subst; try (apply rtype_fequal; simpl; congruence); try congruence.
+    Qed.
+
+    Lemma nnrc_share_det_both_binop_unique b a₁ a₂ τ₁ τ₂ :
+      nnrc_share_det_both_binop b = true ->
+      binary_op_type b a₁ a₂ τ₁ -> binary_op_type b a₁ a₂ τ₂ -> τ₁ = τ₂.
+    Proof.
+      intros det typ1 typ2.
+      destruct b; simpl in det; try discriminate;
+        inversion typ1; subst; inversion typ2; subst;
+          repeat match goal with
+                 | H : map _ _ = map _ _ |- _ => apply map_rtype_fequal in H
+                 end;
+          subst; try (apply rtype_fequal; reflexivity); try congruence.
+      all: match goal with
+           | H1 : merge_bindings ?a ?b = Some _, H2 : merge_bindings ?a ?b = Some _ |- _ =>
+             rewrite H1 in H2; inversion H2; subst
+           end;
+        apply rtype_fequal; reflexivity.
+    Qed.
+
+    (** A rigid expression has at most one type. *)
+    Lemma nnrc_share_core_rigid_unique e :
+      nnrc_share_core_rigid e = true ->
+      forall τc Γ τ₁ τ₂,
+        nnrc_core_type τc Γ e τ₁ -> nnrc_core_type τc Γ e τ₂ -> τ₁ = τ₂.
+    Proof.
+      induction e; simpl; intros rigid τc Γ t1 t2 typ1 typ2;
+        try discriminate; inversion typ1; subst; inversion typ2; subst;
+          try congruence.
+      - (* binop *)
+        apply orb_prop in rigid; destruct rigid as [rigid | rigid];
+          [apply orb_prop in rigid; destruct rigid as [rigid | rigid] | ].
+        + eapply nnrc_share_fixed_binop_unique; eauto.
+        + apply andb_prop in rigid; destruct rigid as [det r1].
+          match goal with
+          | H1 : nnrc_core_type _ _ e1 ?a, H2 : nnrc_core_type _ _ e1 ?c |- _ =>
+            assert (c = a) by (eapply IHe1; eauto); subst
+          end.
+          eapply nnrc_share_det_left_binop_unique; eauto.
+        + apply andb_prop in rigid; destruct rigid as [rigid r2].
+          apply andb_prop in rigid; destruct rigid as [det r1].
+          match goal with
+          | H1 : nnrc_core_type _ _ e1 ?a, H2 : nnrc_core_type _ _ e1 ?c |- _ =>
+            assert (c = a) by (eapply IHe1; eauto); subst
+          end.
+          match goal with
+          | H1 : nnrc_core_type _ _ e2 ?a, H2 : nnrc_core_type _ _ e2 ?c |- _ =>
+            assert (c = a) by (eapply IHe2; eauto); subst
+          end.
+          eapply nnrc_share_det_both_binop_unique; eauto.
+      - (* unop *)
+        apply orb_prop in rigid; destruct rigid as [fixed | rigid].
+        + eapply nnrc_share_fixed_unop_unique; eauto.
+        + apply andb_prop in rigid; destruct rigid as [det r].
+          match goal with
+          | H1 : nnrc_core_type _ _ e ?a, H2 : nnrc_core_type _ _ e ?c |- _ =>
+            assert (c = a) by (eapply IHe; eauto); subst
+          end.
+          eapply nnrc_share_det_unop_unique; eauto.
+      - (* let *)
+        apply andb_prop in rigid; destruct rigid as [r1 r2].
+        match goal with
+        | H1 : nnrc_core_type _ _ e1 ?a, H2 : nnrc_core_type _ _ e1 ?c |- _ =>
+          assert (c = a) by (eapply IHe1; eauto); subst
+        end.
+        eapply IHe2; eauto.
+      - (* for *)
+        apply andb_prop in rigid; destruct rigid as [r1 r2].
+        match goal with
+        | H1 : nnrc_core_type _ _ e1 (Coll ?a), H2 : nnrc_core_type _ _ e1 (Coll ?c) |- _ =>
+          assert (Q : Coll c = Coll a) by (eapply IHe1; eauto);
+            apply (f_equal (@proj1_sig _ _)) in Q; simpl in Q; inversion Q as [Q'];
+            apply rtype_fequal in Q'; subst
+        end.
+        f_equal; eapply IHe2; eauto.
+      - (* if *)
+        apply orb_prop in rigid; destruct rigid as [r | r];
+          [eapply IHe2 | eapply IHe3]; eauto.
+      - (* either *)
+        apply andb_prop in rigid; destruct rigid as [r0 rigid].
+        match goal with
+        | H1 : nnrc_core_type _ _ e1 (Either ?a ?b), H2 : nnrc_core_type _ _ e1 (Either ?c ?d) |- _ =>
+          assert (Q : Either c d = Either a b) by (eapply IHe1; eauto);
+            apply (f_equal (@proj1_sig _ _)) in Q; simpl in Q; inversion Q as [[Q1 Q2]];
+            apply rtype_fequal in Q1; apply rtype_fequal in Q2; subst
+        end.
+        apply orb_prop in rigid; destruct rigid as [r | r];
+          [eapply IHe2 | eapply IHe3]; eauto.
+    Qed.
+
+    Lemma nnrc_share_rigid_unique τc Γ E τ₁ τ₂ :
+      nnrc_share_rigid E = true ->
+      nnrc_type τc Γ E τ₁ -> nnrc_type τc Γ E τ₂ -> τ₁ = τ₂.
+    Proof.
+      intros rigid typ1 typ2.
+      exact (nnrc_share_core_rigid_unique _ rigid τc Γ τ₁ τ₂ typ1 typ2).
+    Qed.
+
+    (** A binder of a variable that is not free in [E] does not change the
+        types of [E]. *)
+    Lemma nnrc_share_type_under τc Γ x τx E τ :
+      nnrc_share_mem x (nnrc_free_vars E) = false ->
+      nnrc_type τc ((x,τx)::Γ) E τ -> nnrc_type τc Γ E τ.
+    Proof.
+      unfold nnrc_share_mem; destruct (in_dec string_dec x (nnrc_free_vars E)) as [ | nin];
+        [discriminate | intros _ typ].
+      exact (proj1 (nnrc_type_remove_free_env nil x τx Γ E τ nin) typ).
+    Qed.
+
+    (** An occurrence gives a type to [E]. *)
+    Lemma nnrc_share_count_typed τc E e :
+      nnrc_share_count E e <> 0%nat ->
+      forall Γ τ, nnrc_type τc Γ e τ -> exists τE, nnrc_type τc Γ E τE.
+    Proof.
+      induction e; intros count Γ τ typ; cbn [nnrc_share_count] in count;
+        match type of count with
+        | context [match ?c with left _ => 1%nat | right _ => _ end] =>
+          destruct c as [eqE | _]
+        end;
+        try (rewrite eqE in typ; exists τ; exact typ);
+        try congruence;
+        unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      - (* binop *)
+        destruct (Nat.eq_dec (nnrc_share_count E e1) 0) as [z | nz];
+          [eapply IHe2 | eapply IHe1]; eauto.
+        rewrite z in count; exact count.
+      - (* unop *)
+        eapply IHe; eauto.
+      - (* let *)
+        destruct (Nat.eq_dec (nnrc_share_count E e1) 0) as [z | nz]; [ | eapply IHe1; eauto].
+        rewrite z in count; simpl in count.
+        destruct (nnrc_share_mem v (nnrc_free_vars E)) eqn:fv; [congruence | ].
+        match goal with H : nnrc_core_type _ (_::_) _ _ |- _ =>
+          destruct (IHe2 count _ _ H) as [τE tE] end.
+        exists τE; eapply nnrc_share_type_under; eauto.
+      - (* for *)
+        destruct (Nat.eq_dec (nnrc_share_count E e1) 0) as [z | nz]; [ | eapply IHe1; eauto].
+        rewrite z in count; simpl in count.
+        destruct (nnrc_share_mem v (nnrc_free_vars E)) eqn:fv; [congruence | ].
+        match goal with H : nnrc_core_type _ (_::_) _ _ |- _ =>
+          destruct (IHe2 count _ _ H) as [τE tE] end.
+        exists τE; eapply nnrc_share_type_under; eauto.
+      - (* if *)
+        destruct (Nat.eq_dec (nnrc_share_count E e1) 0) as [z1 | nz]; [ | eapply IHe1; eauto].
+        destruct (Nat.eq_dec (nnrc_share_count E e2) 0) as [z2 | nz]; [ | eapply IHe2; eauto].
+        rewrite z1, z2 in count; simpl in count.
+        eapply IHe3; eauto.
+      - (* either *)
+        destruct (Nat.eq_dec (nnrc_share_count E e1) 0) as [z1 | nz]; [ | eapply IHe1; eauto].
+        rewrite z1 in count; simpl in count.
+        destruct (nnrc_share_mem v (nnrc_free_vars E)) eqn:fv1;
+          [ | destruct (Nat.eq_dec (nnrc_share_count E e2) 0) as [z2 | nz]].
+        + simpl in count.
+          destruct (nnrc_share_mem v0 (nnrc_free_vars E)) eqn:fv2; [congruence | ].
+          match goal with H : nnrc_core_type _ (_::_) (nnrc_to_nnrc_base e3) _ |- _ =>
+            destruct (IHe3 count _ _ H) as [τE tE] end.
+          exists τE; eapply nnrc_share_type_under; eauto.
+        + rewrite z2 in count; simpl in count.
+          destruct (nnrc_share_mem v0 (nnrc_free_vars E)) eqn:fv2; [congruence | ].
+          match goal with H : nnrc_core_type _ (_::_) (nnrc_to_nnrc_base e3) _ |- _ =>
+            destruct (IHe3 count _ _ H) as [τE tE] end.
+          exists τE; eapply nnrc_share_type_under; eauto.
+        + match goal with H : nnrc_core_type _ (_::_) (nnrc_to_nnrc_base e2) _ |- _ =>
+            destruct (IHe2 nz _ _ H) as [τE tE] end.
+          exists τE; eapply nnrc_share_type_under; eauto.
+    Qed.
+
+    (** If [τE] is the only type of [E], the replacement keeps the type. *)
+    Lemma nnrc_share_replace_type τc s E τE e :
+      ~ In s (nnrc_free_vars e) ->
+      ~ In s (nnrc_bound_vars e) ->
+      forall Γ τ,
+        (forall τ', nnrc_type τc Γ E τ' -> τ' = τE) ->
+        nnrc_type τc Γ e τ ->
+        nnrc_type τc ((s,τE)::Γ) (nnrc_share_replace s E e) τ.
+    Proof.
+      assert (weak: forall a Γ τ, ~ In s (nnrc_free_vars a) ->
+                 nnrc_type τc Γ a τ -> nnrc_type τc ((s,τE)::Γ) a τ)
+        by (intros a Γ τ nin typ;
+            exact (proj2 (nnrc_type_remove_free_env nil s τE Γ a τ nin) typ)).
+      (* the body of a binder *)
+      assert (under: forall x a,
+                 x <> s ->
+                 ~ In s (nnrc_free_vars a) ->
+                 (forall Γ τ,
+                     (forall τ', nnrc_type τc Γ E τ' -> τ' = τE) ->
+                     nnrc_type τc Γ a τ ->
+                     nnrc_type τc ((s,τE)::Γ) (nnrc_share_replace s E a) τ) ->
+                 forall τx Γ τ,
+                   (forall τ', nnrc_type τc Γ E τ' -> τ' = τE) ->
+                   nnrc_type τc ((x,τx)::Γ) a τ ->
+                   nnrc_type τc ((x,τx)::(s,τE)::Γ)
+                             (if nnrc_share_mem x (nnrc_free_vars E)
+                              then a
+                              else nnrc_share_replace s E a) τ).
+      { intros x a neq nin IH τx Γ τ uniq typ.
+        apply (proj2 (nnrc_type_swap_neq nil x τx s τE Γ _ τ neq)); simpl app.
+        destruct (nnrc_share_mem x (nnrc_free_vars E)) eqn:fv.
+        - apply weak; assumption.
+        - apply IH; [ | exact typ].
+          intros τ' typ'; apply uniq; eapply nnrc_share_type_under; eauto. }
+      induction e; intros nfree nbound Γ τ uniq typ; cbn [nnrc_share_replace];
+        match goal with
+        | |- context [match ?c with left _ => NNRCVar s | right _ => _ end] =>
+          destruct c as [eqE | _]
+        end;
+        try (rewrite eqE in typ; rewrite (uniq _ typ);
+             unfold nnrc_type; simpl; apply type_cNNRCVar; simpl;
+             match goal with
+             | |- context [if ?c then _ else _] => destruct c; [reflexivity | congruence]
+             end);
+        try (apply weak; assumption);
+        simpl in nfree, nbound;
+        repeat rewrite in_app_iff in nfree;
+        repeat (rewrite in_app_iff in nbound || simpl in nbound);
+        unfold nnrc_type in typ; simpl in typ; inversion typ; subst.
+      - (* binop *)
+        specialize (IHe1 ltac:(tauto) ltac:(tauto)).
+        specialize (IHe2 ltac:(tauto) ltac:(tauto)).
+        unfold nnrc_type in *; simpl; econstructor; eauto.
+      - (* unop *)
+        specialize (IHe nfree nbound).
+        unfold nnrc_type in *; simpl; econstructor; eauto.
+      - (* let *)
+        assert (neq: v <> s) by tauto.
+        assert (nin2: ~ In s (nnrc_free_vars e2))
+          by (intro; apply nfree; right; apply remove_in_neq; congruence).
+        specialize (IHe1 ltac:(tauto) ltac:(tauto)).
+        unfold nnrc_type in *; simpl; econstructor.
+        + apply IHe1; eauto.
+        + apply (under v e2 neq nin2 (IHe2 nin2 ltac:(tauto))); assumption.
+      - (* for *)
+        assert (neq: v <> s) by tauto.
+        assert (nin2: ~ In s (nnrc_free_vars e2))
+          by (intro; apply nfree; right; apply remove_in_neq; congruence).
+        specialize (IHe1 ltac:(tauto) ltac:(tauto)).
+        unfold nnrc_type in *; simpl; econstructor.
+        + apply IHe1; eauto.
+        + apply (under v e2 neq nin2 (IHe2 nin2 ltac:(tauto))); assumption.
+      - (* if *)
+        specialize (IHe1 ltac:(tauto) ltac:(tauto)).
+        specialize (IHe2 ltac:(tauto) ltac:(tauto)).
+        specialize (IHe3 ltac:(tauto) ltac:(tauto)).
+        unfold nnrc_type in *; simpl; econstructor.
+        + apply IHe1; eauto.
+        + apply IHe2; eauto.
+        + apply IHe3; eauto.
+      - (* either *)
+        assert (neq1: v <> s) by tauto.
+        assert (neq2: v0 <> s) by tauto.
+        assert (nin2: ~ In s (nnrc_free_vars e2))
+          by (intro; apply nfree; right; left; apply remove_in_neq; congruence).
+        assert (nin3: ~ In s (nnrc_free_vars e3))
+          by (intro; apply nfree; right; right; apply remove_in_neq; congruence).
+        specialize (IHe1 ltac:(tauto) ltac:(tauto)).
+        unfold nnrc_type in *; simpl; econstructor.
+        + apply IHe1; eauto.
+        + apply (under v e2 neq1 nin2 (IHe2 nin2 ltac:(tauto))); assumption.
+        + apply (under v0 e3 neq2 nin3 (IHe3 nin3 ltac:(tauto))); assumption.
+    Qed.
+
+    Lemma tshare_loop_arrow (E e:nnrc) (s:var) :
+      nnrc_share_rigid E = true -> nnrc_share_count E e <> 0%nat ->
+      ~ In s (nnrc_free_vars e) -> ~ In s (nnrc_bound_vars e) ->
+      tnnrc_rewrites_to e (NNRCLet s E (nnrc_share_replace s E e)).
+    Proof.
+      intros rigid count nfree nbound τcenv τenv τout typ.
+      destruct (nnrc_share_count_typed τcenv E e count τenv τout typ) as [τE tE].
+      split.
+      - assert (uniq: forall τ', nnrc_type τcenv τenv E τ' -> τ' = τE)
+          by (intros τ' typ'; exact (nnrc_share_rigid_unique _ _ _ _ _ rigid typ' tE)).
+        pose proof (nnrc_share_replace_type τcenv s E τE e nfree nbound τenv τout uniq typ) as tr.
+        unfold nnrc_type in *; simpl; econstructor; eauto.
+      - intros cenv env tcenv tenv.
+        destruct (typed_nnrc_yields_typed_data cenv env τenv E tcenv tenv tE) as [d [evE _]].
+        pose proof (nnrc_share_replace_eval brand_relation_brands cenv s E d e
+                                            nfree nbound env evE) as ev.
+        unfold nnrc_eval in *; simpl; rewrite evE; symmetry; exact ev.
+    Qed.
+
+    Lemma tshare_loop_fun_correctness (e:nnrc) :
+      tnnrc_rewrites_to e (tshare_loop_fun e).
+    Proof.
+      unfold tshare_loop_fun.
+      destruct (find _ _) as [E | ] eqn:found; [ | reflexivity].
+      apply find_some in found; destruct found as [_ found].
+      apply andb_prop in found; destruct found as [rigid count].
+      apply Nat.leb_le in count.
+      cbv zeta.
+      remember (really_fresh_in nnrc_unshadow_sep "tshare$"%string nil e) as s eqn:fresh.
+      destruct (really_fresh_is_really_fresh _ _ _ fresh) as [_ [nfree nbound]].
+      apply tshare_loop_arrow; trivial.
+      intro z; rewrite z in count; inversion count.
+    Qed.
+
+  End typing.
 
 End NNRCShare.
