@@ -63,6 +63,34 @@ Section BinaryOperatorsSem.
   Context {fdata:foreign_data}.
   Context {foperators:foreign_operators}.
 
+  (** Elements of the bag [l], which must all be records with a field
+      [s], whose field [s] is equal to [v]. *)
+  Definition bag_lookup (s:string) (l:list data) (v:data) : option (list data) :=
+    lift_filter
+      (fun y => match y with
+                | drec r => lift (fun x => if data_eq_dec x v then true else false) (edot r s)
+                | _ => None
+                end) l.
+
+  Example bag_lookup_hit :
+    bag_lookup "a"%string
+               (drec (("a"%string, dnat 1) :: nil) :: drec (("a"%string, dnat 2) :: nil) :: nil)
+               (dnat 2)
+    = Some (drec (("a"%string, dnat 2) :: nil) :: nil).
+  Proof. reflexivity. Qed.
+
+  Example bag_lookup_miss :
+    bag_lookup "a"%string (drec (("a"%string, dnat 1) :: nil) :: nil) (dnat 3) = Some nil.
+  Proof. reflexivity. Qed.
+
+  (** The second element lacks the field *)
+  Example bag_lookup_fail :
+    bag_lookup "a"%string
+               (drec (("a"%string, dnat 1) :: nil) :: drec (("b"%string, dnat 1) :: nil) :: nil)
+               (dnat 1)
+    = None.
+  Proof. reflexivity. Qed.
+
   Definition binary_op_eval (bop:binary_op) (d1 d2:data) : option data :=
     match bop with
     | OpEqual => unbdata (fun x y => if data_eq_dec x y then true else false) d1 d2
@@ -104,6 +132,11 @@ Section BinaryOperatorsSem.
       ondcoll (fun l =>
                  if in_dec data_eq_dec d1 l
                  then dbool true else dbool false) d2
+    | OpBagLookup s =>
+      match d1 with
+      | dcoll l => lift dcoll (bag_lookup s l d2)
+      | _ => None
+      end
     | OpStringConcat => unsdstring append d1 d2
     | OpStringJoin =>
       match d1, d2 with
@@ -179,6 +212,11 @@ Section BinaryOperatorsSem.
       + inversion H; subst; repeat constructor.
     - destruct d2; simpl in *; try discriminate.
       match_destr_in H; inversion H; qeauto.
+    - destruct d1; simpl in *; try discriminate.
+      apply some_lift in H; destruct H as [l' eqq ?]; subst.
+      inversion H0; subst.
+      constructor.
+      eapply lift_filter_Forall; eauto.
     - destruct d1; destruct d2; simpl in *; try discriminate.
       unfold lifted_join in H.
       apply some_lift in H; destruct H; subst.
