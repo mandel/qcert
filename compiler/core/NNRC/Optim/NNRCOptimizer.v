@@ -19,6 +19,7 @@ Require Import List.
 Require Import ListSet.
 Require Import BinInt.
 Require Import Arith.
+Require Import Lia.
 Require Import Equivalence.
 Require Import Morphisms.
 Require Import Setoid.
@@ -1324,6 +1325,195 @@ Section NNRCOptimizer.
   Definition teither_tree_step_correct {model:basic_model}
     := mkOptimizerStepModel teither_tree_step teither_tree_fun_correctness.
 
+  (* a disjunction of conjunctions that share a conjunct: the shared one is
+     taken out of the disjunction.
+
+     (x and a) or (y and a) is (x or y) and a, and
+     (a and x) or (a and y) is a and (x or y).
+
+     The shared conjunct is the last one of the two chains, else the first. *)
+  Definition tor_and_factor_first {fruntime:foreign_runtime} (p q e:nnrc) : nnrc :=
+    match nnrc_and_head p, nnrc_and_head q with
+    | (a, Some p'), (a', Some q') =>
+      if a == a'
+      then NNRCBinop OpAnd a (NNRCBinop OpOr p' q')
+      else e
+    | _, _ => e
+    end.
+
+  Definition tor_and_factor_fun {fruntime:foreign_runtime} (e:nnrc) : nnrc :=
+    match e with
+    | NNRCBinop OpOr p q =>
+      match p, q with
+      | NNRCBinop OpAnd p1 a, NNRCBinop OpAnd q1 a' =>
+        if a == a'
+        then NNRCBinop OpAnd (NNRCBinop OpOr p1 q1) a
+        else tor_and_factor_first p q e
+      | _, _ => tor_and_factor_first p q e
+      end
+    | _ => e
+    end.
+
+  (* the three possible results of [tor_and_factor_fun] *)
+  Lemma tor_and_factor_fun_cases {fruntime:foreign_runtime} (e:nnrc) :
+    tor_and_factor_fun e = e
+    \/ (exists x y a,
+           e = NNRCBinop OpOr (NNRCBinop OpAnd x a) (NNRCBinop OpAnd y a)
+           /\ tor_and_factor_fun e = NNRCBinop OpAnd (NNRCBinop OpOr x y) a)
+    \/ (exists p q a p' q',
+           e = NNRCBinop OpOr p q
+           /\ nnrc_and_head p = (a, Some p')
+           /\ nnrc_and_head q = (a, Some q')
+           /\ tor_and_factor_fun e = NNRCBinop OpAnd a (NNRCBinop OpOr p' q')).
+  Proof.
+    assert (Hfirst: forall p q,
+               e = NNRCBinop OpOr p q ->
+               tor_and_factor_first p q e = e
+               \/ (exists a p' q',
+                      nnrc_and_head p = (a, Some p')
+                      /\ nnrc_and_head q = (a, Some q')
+                      /\ tor_and_factor_first p q e
+                         = NNRCBinop OpAnd a (NNRCBinop OpOr p' q'))).
+    { intros p q _; unfold tor_and_factor_first.
+      destruct (nnrc_and_head p) as [a [p'| ]]; [|left; reflexivity].
+      destruct (nnrc_and_head q) as [a' [q'| ]]; [|left; reflexivity].
+      destruct (a == a') as [eqa| ]; [|left; reflexivity].
+      unfold Equivalence.equiv in eqa; subst a'.
+      right; exists a, p', q'; auto. }
+    destruct e as [ | | | b p q | | | | | | ]; try (left; reflexivity).
+    destruct b; try (left; reflexivity).
+    assert (Hdefault:
+              tor_and_factor_fun (NNRCBinop OpOr p q)
+              = tor_and_factor_first p q (NNRCBinop OpOr p q)
+              \/ exists x y a,
+                p = NNRCBinop OpAnd x a /\ q = NNRCBinop OpAnd y a
+                /\ tor_and_factor_fun (NNRCBinop OpOr p q)
+                   = NNRCBinop OpAnd (NNRCBinop OpOr x y) a).
+    { simpl.
+      destruct p as [ | | | bp p1 p2 | | | | | | ]; try (left; reflexivity).
+      destruct bp; try (left; reflexivity).
+      destruct q as [ | | | bq q1 q2 | | | | | | ]; try (left; reflexivity).
+      destruct bq; try (left; reflexivity).
+      destruct (p2 == q2) as [eqa| ]; [|left; reflexivity].
+      unfold Equivalence.equiv in eqa; subst q2.
+      right; exists p1, q1, p2; auto. }
+    destruct Hdefault as [Heq | (x & y & a & Hp & Hq & Heq)].
+    - rewrite Heq.
+      destruct (Hfirst p q eq_refl) as [Hsame | (a & p' & q' & Hp & Hq & Hres)].
+      + left; assumption.
+      + right; right; exists p, q, a, p', q'; auto.
+    - right; left; exists x, y, a; subst p q; auto.
+  Qed.
+
+  Lemma tor_and_factor_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tor_and_factor_fun e).
+  Proof.
+    destruct (tor_and_factor_fun_cases e)
+      as [Heq | [(x & y & a & He & Heq) | (p & q & a & p' & q' & He & Hp & Hq & Heq)]];
+      rewrite Heq.
+    - reflexivity.
+    - subst e; apply tnnrc_or_and_factor_r_arrow.
+    - subst e.
+      rewrite (tnnrc_and_head_arrow _ _ _ Hp) at 1.
+      rewrite (tnnrc_and_head_arrow _ _ _ Hq) at 1.
+      apply tnnrc_or_and_factor_l_arrow.
+  Qed.
+
+  Lemma tor_and_factor_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (tor_and_factor_fun e).
+  Proof.
+    destruct (tor_and_factor_fun_cases e)
+      as [Heq | [(x & y & a & He & Heq) | (p & q & a & p' & q' & He & Hp & Hq & Heq)]];
+      rewrite Heq.
+    - reflexivity.
+    - subst e; apply nnrc_or_and_factor_r.
+    - subst e.
+      rewrite (nnrc_and_head_eq _ _ _ Hp) at 1.
+      rewrite (nnrc_and_head_eq _ _ _ Hq) at 1.
+      apply nnrc_or_and_factor_l.
+  Qed.
+
+  Lemma nnrc_and_head_size {fruntime:foreign_runtime} (e a r:nnrc) :
+    nnrc_and_head e = (a, Some r) ->
+    nnrc_size e = S (nnrc_size a + nnrc_size r).
+  Proof.
+    revert a r.
+    induction e; simpl; try discriminate.
+    destruct b; try discriminate.
+    intros a r.
+    destruct (nnrc_and_head e1) as [x [y| ]] eqn:Hhead;
+      intros H; inversion H; subst; clear H.
+    - rewrite (IHe1 _ _ eq_refl); simpl; lia.
+    - apply nnrc_and_head_none in Hhead; subst; reflexivity.
+  Qed.
+
+  (* the optimizer keeps a pass only when the size decreases *)
+  Lemma tor_and_factor_fun_size {fruntime:foreign_runtime} (e:nnrc) :
+    tor_and_factor_fun e = e \/ nnrc_size (tor_and_factor_fun e) < nnrc_size e.
+  Proof.
+    destruct (tor_and_factor_fun_cases e)
+      as [Heq | [(x & y & a & He & Heq) | (p & q & a & p' & q' & He & Hp & Hq & Heq)]].
+    - left; assumption.
+    - right; rewrite Heq; subst e; simpl; lia.
+    - right; rewrite Heq; subst e; simpl.
+      rewrite (nnrc_and_head_size _ _ _ Hp), (nnrc_and_head_size _ _ _ Hq); lia.
+  Qed.
+
+  Definition tor_and_factor_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "or/and factor" (* name *)
+         "Take a conjunct common to both sides of a disjunction out of the disjunction" (* description *)
+         "tor_and_factor_fun" (* lemma name *)
+         tor_and_factor_fun (* lemma *).
+
+  Definition tor_and_factor_step_correct {model:basic_model}
+    := mkOptimizerStepModel tor_and_factor_step tor_and_factor_fun_correctness.
+
+  Section tor_and_factor_examples.
+    Context {fruntime:foreign_runtime}.
+
+    Let a := NNRCVar "a".
+    Let b := NNRCVar "b".
+    Let c := NNRCVar "c".
+    Let d := NNRCVar "d".
+    Let f := NNRCVar "f".
+    Let x := NNRCVar "x".
+    Let y := NNRCVar "y".
+    Let and := NNRCBinop OpAnd.
+    Let or := NNRCBinop OpOr.
+
+    Example tor_and_factor_first_conjunct :
+      tor_and_factor_fun (or (and a x) (and a y)) = and a (or x y).
+    Proof. vm_compute; reflexivity. Qed.
+
+    Example tor_and_factor_last_conjunct :
+      tor_and_factor_fun (or (and x a) (and y a)) = and (or x y) a.
+    Proof. vm_compute; reflexivity. Qed.
+
+    (* the shape of TPC-H q19: the last conjunct, then the first one *)
+    Example tor_and_factor_q19_outer :
+      tor_and_factor_fun (or (and (and a b) c) (and (and a d) c))
+      = and (or (and a b) (and a d)) c.
+    Proof. vm_compute; reflexivity. Qed.
+
+    Example tor_and_factor_q19_inner :
+      tor_and_factor_fun (or (and a b) (and a d)) = and a (or b d).
+    Proof. vm_compute; reflexivity. Qed.
+
+    Example tor_and_factor_long_chains :
+      tor_and_factor_fun (or (and (and a b) c) (and (and a d) f))
+      = and a (or (and b c) (and d f)).
+    Proof. vm_compute; reflexivity. Qed.
+
+    Example tor_and_factor_nothing_common :
+      tor_and_factor_fun (or (and a b) (and c d)) = or (and a b) (and c d).
+    Proof. vm_compute; reflexivity. Qed.
+
+    Example tor_and_factor_one_side_only :
+      tor_and_factor_fun (or a (and a y)) = or a (and a y).
+    Proof. vm_compute; reflexivity. Qed.
+  End tor_and_factor_examples.
+
   (* for on a flattened for whose body is a tree of if/either/let with
      singleton or empty leaves: the outer loop is pushed to the leaves. A
      leaf may be a flattened loop over such a tree, which the loop enters.
@@ -1497,6 +1687,7 @@ Section NNRCOptimizer.
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
+          ; tor_and_factor_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
         ].
@@ -1536,6 +1727,7 @@ Section NNRCOptimizer.
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
+          ; tor_and_factor_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
         ].
