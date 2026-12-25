@@ -1461,6 +1461,78 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* The body of a loop is not needed when only the bag count is needed *)
+  Definition tcount_over_for_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCUnop OpCount (NNRCFor x s b) => NNRCUnop OpCount s
+    | _ => e
+    end.
+
+  Lemma tcount_over_for_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tcount_over_for_fun e).
+  Proof.
+    destruct e; simpl; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    apply tcount_over_for_arrow.
+  Qed.
+
+  Definition tcount_over_for_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "count/for" (* name *)
+         "Count the collection of a loop instead of its results" (* description *)
+         "tcount_over_for_fun" (* lemma name *)
+         tcount_over_for_fun (* lemma *).
+
+  Definition tcount_over_for_step_correct {model:basic_model}
+    := mkOptimizerStepModel tcount_over_for_step tcount_over_for_fun_correctness.
+
+  Section count_over_for_examples.
+    Context {fruntime:foreign_runtime}.
+
+    (* count({ [a: x.b] | x in T }) is count(T) *)
+    Example count_over_for_map :
+      tcount_over_for_fun
+        (NNRCUnop OpCount
+                  (NNRCFor "x" (NNRCGetConstant "T")
+                           (NNRCUnop (OpRec "a")
+                                     (NNRCUnop (OpDot "b") (NNRCVar "x")))))
+      = NNRCUnop OpCount (NNRCGetConstant "T").
+    Proof. reflexivity. Qed.
+
+    (* the loop is under a flatten *)
+    Example count_over_flatten_for :
+      let e := NNRCUnop OpCount
+                 (NNRCUnop OpFlatten
+                           (NNRCFor "x" (NNRCGetConstant "T")
+                                    (NNRCUnop (OpDot "b") (NNRCVar "x")))) in
+      tcount_over_for_fun e = e.
+    Proof. reflexivity. Qed.
+
+    Example count_over_for_no_loop :
+      let e := NNRCUnop OpCount (NNRCGetConstant "T") in
+      tcount_over_for_fun e = e.
+    Proof. reflexivity. Qed.
+
+    Example count_over_for_twice :
+      tcount_over_for_fun
+        (tcount_over_for_fun
+           (NNRCUnop OpCount
+                     (NNRCFor "x" (NNRCGetConstant "T") (NNRCVar "x"))))
+      = NNRCUnop OpCount (NNRCGetConstant "T").
+    Proof. reflexivity. Qed.
+
+    (* without types the rewrite is wrong: the body [x.a] fails on a unit, so
+       the loop fails while the collection has one element *)
+    Example count_over_for_untyped :
+      let s := NNRCConst (dcoll (dunit :: nil)) in
+      let e := NNRCUnop OpCount
+                 (NNRCFor "x" s (NNRCUnop (OpDot "a") (NNRCVar "x"))) in
+      @nnrc_eval _ nil nil nil e = None
+      /\ @nnrc_eval _ nil nil nil (tcount_over_for_fun e) = Some (dnat 1).
+    Proof. split; reflexivity. Qed.
+  End count_over_for_examples.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1499,6 +1571,7 @@ Section NNRCOptimizer.
           ; teither_tree_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
+          ; tcount_over_for_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1538,6 +1611,7 @@ Section NNRCOptimizer.
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
+          ; tcount_over_for_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
