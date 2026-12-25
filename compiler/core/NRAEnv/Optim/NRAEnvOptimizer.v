@@ -3314,6 +3314,40 @@ destruct p1; simpl; try reflexivity.
   Definition tnull_binop_share_step_correct {model:basic_model}
     := mkOptimizerStepModel tnull_binop_share_step tnull_binop_share_fun_correctness.
 
+  (* (Const [.. a: d ..]).a ⇒ₓ Const d *)
+
+  Definition tdot_const_fun {fruntime:foreign_runtime} (p: nraenv) :=
+    match p with
+    | NRAEnvUnop (OpDot a) (NRAEnvConst (drec r)) =>
+      match edot r a with
+      | Some d => NRAEnvConst d
+      | None => p
+      end
+    | _ => p
+    end.
+
+  Lemma tdot_const_fun_correctness {model:basic_model} (p: nraenv) :
+    p ⇒ₓ tdot_const_fun p.
+  Proof.
+    destruct p; try reflexivity. simpl.
+    destruct u; try reflexivity.
+    destruct p; try reflexivity.
+    destruct d; try reflexivity.
+    simpl.
+    case_eq (edot l s); [intros d Hd | intros; reflexivity].
+    apply tdot_const_arrow; assumption.
+  Qed.
+
+  Definition tdot_const_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "dot/const" (* name *)
+         "Folds a field access on a constant record" (* description *)
+         "tdot_const_fun" (* lemma name *)
+         tdot_const_fun (* lemma *).
+
+  Definition tdot_const_step_correct {model:basic_model}
+    := mkOptimizerStepModel tdot_const_step tdot_const_fun_correctness.
+
   Definition tnraenv_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nraenv)
     := [
         tand_comm_step
@@ -3416,6 +3450,7 @@ destruct p1; simpl; try reflexivity.
         ; tappenv_over_app_nodup_step
         ; tdot_over_rec_tree_step
         ; tnull_binop_share_step
+        ; tdot_const_step
       ].
 
   Definition tnraenv_optim_model_list {model:basic_model} : list (OptimizerStepModel tnraenv_rewrites_to)
@@ -3520,6 +3555,7 @@ destruct p1; simpl; try reflexivity.
         ; tappenv_over_app_nodup_step_correct
         ; tdot_over_rec_tree_step_correct
         ; tnull_binop_share_step_correct
+        ; tdot_const_step_correct
       ].
 
   Lemma tnraenv_optim_model_list_complete {model:basic_model}

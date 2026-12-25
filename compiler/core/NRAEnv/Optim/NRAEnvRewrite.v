@@ -1682,6 +1682,31 @@ Section ROptimEnv.
     destruct (string_eqdec s s); congruence.
   Qed.
 
+  (* (‵[.. s: d ..]).s ≡ ‵d *)
+
+  Lemma edot_map_snd {A B} (f:A->B) (l:list (string*A)) s :
+    edot (map (fun x => (fst x, f (snd x))) l) s = option_map f (edot l s).
+  Proof.
+    induction l as [|[k v] l IH]; simpl; trivial.
+    unfold edot in *; simpl in *.
+    rewrite IH.
+    destruct (assoc_lookupr string_eqdec l s); simpl; trivial.
+    destruct (string_eqdec s k); trivial.
+  Qed.
+
+  Lemma dot_const r s d :
+    edot r s = Some d ->
+    (‵(drec r)) · s ≡ₑ ‵d.
+  Proof.
+    intros Hd.
+    unfold nraenv_core_eq; intros ? ? _ ? _ ? _; simpl.
+    unfold edot in *. rewrite assoc_lookupr_drec_sort.
+    change (edot (map (fun x0 : string * data => (fst x0, normalize_data h (snd x0))) r) s = Some (normalize_data h d)).
+    rewrite edot_map_snd. unfold edot.
+    change (assoc_lookupr ODT_eqdec r s = Some d) in Hd.
+    rewrite Hd. reflexivity.
+  Qed.
+
   (* optimizations for Either *)
   Lemma either_app_over_dleft p₁ p₂ d :
     (cNRAEnvEither p₁ p₂) ◯ (cNRAEnvConst (dleft d)) ≡ₑ p₁ ◯ (cNRAEnvConst d).
