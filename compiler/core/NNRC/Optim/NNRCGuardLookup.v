@@ -130,8 +130,21 @@ Section NNRCGuardLookup.
       | _ => None
       end.
 
-    (** The first equality found going down the lets and the guards of [b]:
-        the field, the value to look up, and [b] without the test. *)
+    (** A key without a free variable is the same for every run of the loop. *)
+    Definition guard_closed (k:nnrc) : bool :=
+      match nnrc_free_vars k with
+      | nil => true
+      | _ => false
+      end.
+
+    (** An equality found going down the lets and the guards of [b]: the
+        field, the value to look up, and [b] without the test.
+
+        It is the first one whose key has a free variable, and the first one
+        if there is none. Such a key can change when the loop is run again,
+        as the key of a join does: it has to be looked up in the collection
+        itself, which is indexed once, and not in the result of the lookup of
+        a constant, which is a new collection each time. *)
     Fixpoint guard_walk (y:var) (sc:guard_scope) (lefts:list string) (b:nnrc)
       : option (string * nnrc * nnrc) :=
       match b with
@@ -146,7 +159,17 @@ Section NNRCGuardLookup.
         if guard_empty b2
         then
           match guard_cond_key y sc lefts c with
-          | Some (s, k) => Some (s, k, b1)
+          | Some (s, k) =>
+            if guard_closed k
+            then
+              match guard_walk y sc lefts b1 with
+              | Some (s', k', b1') =>
+                if guard_closed k'
+                then Some (s, k, b1)
+                else Some (s', k', NNRCIf c b1' b2)
+              | None => Some (s, k, b1)
+              end
+            else Some (s, k, b1)
           | None =>
             match guard_walk y sc lefts b1 with
             | Some (s, k, b1') => Some (s, k, NNRCIf c b1' b2)
@@ -186,6 +209,25 @@ Section NNRCGuardLookup.
         end
       | _ => e
       end.
+
+    (** The two ways to find an equality in an if: its condition, or an
+        equality below it. *)
+    Lemma guard_walk_if_cases (y:var) (sc:guard_scope) lefts c b1 b2 s k b' :
+      guard_walk y sc lefts (NNRCIf c b1 b2) = Some (s, k, b') ->
+      guard_empty b2 = true
+      /\ ((guard_cond_key y sc lefts c = Some (s, k) /\ b' = b1)
+          \/ exists b1', guard_walk y sc lefts b1 = Some (s, k, b1') /\ b' = NNRCIf c b1' b2).
+    Proof.
+      simpl; intros H.
+      destruct (guard_empty b2); try discriminate; split; trivial.
+      destruct (guard_cond_key y sc lefts c) as [[s1 k1]| ];
+        destruct (guard_walk y sc lefts b1) as [[[s2 k2] b1']| ];
+        try discriminate;
+        repeat match type of H with
+               | context [guard_closed ?a] => destruct (guard_closed a)
+               end;
+        inversion H; subst; eauto.
+    Qed.
 
     (** ** Size *)
 
@@ -229,12 +271,11 @@ Section NNRCGuardLookup.
       - destruct (string_dec v y); try discriminate.
         destruct (guard_walk y _ lefts b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
         inversion H; subst; apply IHb2 in Hw; simpl; lia.
-      - destruct (guard_empty b3) eqn:He; try discriminate.
-        apply guard_empty_const in He; subst b3.
-        destruct (guard_cond_key y sc lefts b1) as [[s' k']| ] eqn:Hk.
-        + inversion H; subst; apply guard_cond_key_size in Hk; simpl; lia.
-        + destruct (guard_walk y sc lefts b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
-          inversion H; subst; apply IHb2 in Hw; simpl; lia.
+      - destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H)
+          as [He [[Hk Hb]|[b'' [Hw Hb]]]];
+          apply guard_empty_const in He; subst b3 b'.
+        + apply guard_cond_key_size in Hk; simpl; lia.
+        + apply IHb2 in Hw; simpl; lia.
       - destruct (guard_empty b3).
         + destruct (string_dec v y); try discriminate.
           destruct (guard_walk y _ _ b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
@@ -636,14 +677,12 @@ Section NNRCGuardLookup.
           eapply guard_column_type; eauto.
           exact (lookup_app_scope _ _ _ _ _ Hl Hy).
       - (* if *)
-        destruct (guard_empty b3); try discriminate.
         unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
-        destruct (guard_cond_key y sc lefts b1) as [[s' k']| ] eqn:Hk.
-        + inversion H; subst; split; trivial.
+        destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H)
+          as [_ [[Hk Hb]|[b'' [Hw Hb]]]]; subst b'.
+        + split; trivial.
           eapply guard_cond_key_type; eauto.
-        + destruct (guard_walk y sc lefts b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
-          inversion H; subst.
-          destruct (IHb2 _ _ ext _ _ _ τ Hl Hy Hsc Hw) as [Tb Tk]; trivial.
+        + destruct (IHb2 _ _ ext _ _ _ τ Hl Hy Hsc Hw) as [Tb Tk]; trivial.
           split; trivial.
           unfold nnrc_type; simpl; econstructor; eauto.
       - (* either *)
@@ -726,7 +765,7 @@ Section NNRCGuardLookup.
           eapply guard_column_holds; eauto.
           exact (lookup_app_scope _ _ _ _ _ Hl Hy).
       - (* if *)
-        destruct (guard_empty b3) eqn:He; try discriminate.
+        destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H) as [He Hcases].
         apply guard_empty_const in He; subst b3.
         unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
         match goal with
@@ -734,13 +773,11 @@ Section NNRCGuardLookup.
           destruct (typed_nnrc_core_yields_typed_data cenv _ τenv _ Hcenv Henv H1)
             as [w [Ew Tw]]
         end.
-        destruct (guard_cond_key y sc lefts b1) as [[s' k']| ] eqn:Hk.
-        + inversion H; subst; split; intros Hc;
+        destruct Hcases as [[Hk Hb]|[b'' [Hw Hb]]]; subst b'.
+        + split; intros Hc;
             pose proof (guard_cond_key_eval _ cenv _ _ _ _ _ _ _ _ _ _ _ _ Hl Hy Hsc Hlefts Hk Hkv Hc Ew);
             subst w; simpl; rewrite Ew; reflexivity.
-        + destruct (guard_walk y sc lefts b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
-          inversion H; subst.
-          apply data_type_Bool_inv in Tw; destruct Tw as [c Hc]; subst w.
+        + apply data_type_Bool_inv in Tw; destruct Tw as [c Hc]; subst w.
           simpl; rewrite Ew; simpl.
           destruct c; [ |split; reflexivity].
           eapply IHb2; eauto.
@@ -1106,6 +1143,54 @@ Section NNRCGuardLookup.
                           "n" empty)))
       = found (NNRCUnop OpLeft (NNRCVar "outer"))
               (guarded (NNRCEither column "v" result "n" empty)).
+    Proof. reflexivity. Qed.
+
+    (* a loop that compares a column to a constant and another one to a value
+       that changes when the loop is run again, as in TPC-H q10 *)
+    Let flag_is (c:string) (e:nnrc) : nnrc :=
+      left_of (column_of "y" "lineitem.l_returnflag") "f"
+        (NNRCIf (NNRCBinop OpEqual (NNRCVar "f") (NNRCConst (dstring c))) e empty).
+    Let flag (e:nnrc) : nnrc := left_of (column_of "y" "lineitem.l_returnflag") "f" e.
+    Let order_is (e:nnrc) : nnrc :=
+      left_of (column_of "y" "lineitem.l_orderkey") "o" (NNRCIf (equal_vars "o" "key") e empty).
+    Let order (e:nnrc) : nnrc := left_of (column_of "y" "lineitem.l_orderkey") "o" e.
+
+    (* the constant is tested first: the join key is looked up, and the test of
+       the constant stays *)
+    Example tfor_guard_lookup_constant_above :
+      tfor_guard_lookup_fun (loop (flag_is "R" (order_is result)))
+      = found (NNRCUnop OpLeft (NNRCVar "key")) (flag_is "R" (order result)).
+    Proof. reflexivity. Qed.
+
+    (* the second time, the constant is looked up in the result *)
+    Example tfor_guard_lookup_constant_above_twice :
+      tfor_guard_lookup_fun (tfor_guard_lookup_fun (loop (flag_is "R" (order_is result))))
+      = NNRCUnop OpFlatten
+          (NNRCFor "y"
+             (NNRCBinop (OpBagLookup "lineitem.l_returnflag")
+                (NNRCBinop (OpBagLookup "lineitem.l_orderkey") (NNRCGetConstant "lineitem")
+                           (NNRCUnop OpLeft (NNRCVar "key")))
+                (NNRCUnop OpLeft (NNRCConst (dstring "R"))))
+             (flag (order result))).
+    Proof. reflexivity. Qed.
+
+    (* the join key is tested first *)
+    Example tfor_guard_lookup_constant_below :
+      tfor_guard_lookup_fun (loop (order_is (flag_is "R" result)))
+      = found (NNRCUnop OpLeft (NNRCVar "key")) (order (flag_is "R" result)).
+    Proof. reflexivity. Qed.
+
+    (* two constants: the first one *)
+    Example tfor_guard_lookup_two_constants :
+      let status e :=
+          left_of (column_of "y" "lineitem.l_linestatus") "f"
+            (NNRCIf (NNRCBinop OpEqual (NNRCVar "f") (NNRCConst (dstring "F"))) e empty) in
+      tfor_guard_lookup_fun (loop (flag_is "R" (status result)))
+      = NNRCUnop OpFlatten
+          (NNRCFor "y"
+             (NNRCBinop (OpBagLookup "lineitem.l_returnflag") (NNRCGetConstant "lineitem")
+                        (NNRCUnop OpLeft (NNRCConst (dstring "R"))))
+             (flag (status result))).
     Proof. reflexivity. Qed.
   End examples.
 

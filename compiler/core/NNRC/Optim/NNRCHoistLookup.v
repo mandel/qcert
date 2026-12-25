@@ -89,13 +89,17 @@ Section NNRCHoistLookup.
         end
       end.
 
-    (** The loops that [tfor_guard_lookup_fun] rewrites are left to it. *)
+    (** The loops where [tfor_guard_lookup_fun] looks up a key with a free
+        variable are left to it. When it would look up a constant, a key found
+        by moving an either is better: see [guard_walk]. *)
     Definition tfor_hoist_lookup_fun (e:nnrc) : nnrc :=
       match e with
       | NNRCUnop OpFlatten (NNRCFor y t b) =>
-        match guard_walk y nil nil b with
-        | Some _ => e
-        | None =>
+        if match guard_walk y nil nil b with
+           | Some (_, k, _) => guard_closed k
+           | None => true
+           end
+        then
           let z := fresh_var "hoist$"%string (nnrc_vars e) in
           match hoist_pick y z (hoist_walk y z nil b) with
           | Some (e0, xr, _, (s, k, b')) =>
@@ -104,7 +108,7 @@ Section NNRCHoistLookup.
               xr (NNRCConst (dcoll nil))
           | None => e
           end
-        end
+        else e
       | _ => e
       end.
 
@@ -159,7 +163,7 @@ Section NNRCHoistLookup.
       destruct u; auto.
       destruct e; auto.
       unfold tfor_hoist_lookup_fun.
-      destruct (guard_walk v nil nil e2); auto.
+      match goal with |- context [if ?c then _ else _] => destruct c end; auto.
       match goal with
       | |- context [hoist_pick ?y ?z ?l] =>
         destruct (hoist_pick y z l) as [[[[e0 xr] b] [[s k] b']]| ] eqn:Hp; auto
@@ -556,7 +560,7 @@ Section NNRCHoistLookup.
       destruct u; try reflexivity.
       destruct e as [ | | | | | |y t b | | | ]; try reflexivity.
       unfold tfor_hoist_lookup_fun.
-      destruct (guard_walk y nil nil b); try reflexivity.
+      match goal with |- context [if ?c then _ else _] => destruct c end; try reflexivity.
       match goal with
       | |- context [fresh_var ?p ?l] =>
         pose proof (fresh_var_fresh p l) as Hfresh; set (z := fresh_var p l) in *
@@ -645,7 +649,22 @@ Section NNRCHoistLookup.
       tfor_hoist_lookup_fun e = e.
     Proof. reflexivity. Qed.
 
-    (* the loops that the lookup without a move rewrites are left to it *)
+    (* the loop also compares a column of the order to a constant: the value
+       looked up is still the key of the customer *)
+    Example tfor_hoist_lookup_constant :
+      let priority e :=
+          left_of (column_of "tmap$1" "orders.o_orderpriority") "f"
+            (NNRCIf (NNRCBinop OpEqual (NNRCVar "f") (NNRCConst (dstring "R"))) e empty) in
+      tfor_hoist_lookup_fun
+        (orders (NNRCGetConstant "orders")
+                (priority (left_of custkey "teitherL$2" (test body))))
+      = left_of custkey "hoist$0"
+          (orders lookup_orders
+             (priority (left_of (column_of "tmap$1" "orders.o_custkey") "teitherL$1" body))).
+    Proof. reflexivity. Qed.
+
+    (* the loops where a key with a free variable is found without a move are
+       left to the lookup without a move *)
     Example tfor_hoist_lookup_guard :
       let e := NNRCUnop OpFlatten
                  (NNRCFor "tmap$1" (NNRCGetConstant "orders")
