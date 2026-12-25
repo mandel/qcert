@@ -2230,6 +2230,19 @@ Section NNRCRewrite.
       reflexivity.
   Qed.
 
+  (** An [if] on a boolean constant is one of its branches. *)
+  Lemma nnrc_if_true_eq (a b:nnrc) :
+    nnrc_eq (NNRCIf (NNRCConst (dbool true)) a b) a.
+  Proof.
+    unfold nnrc_eq; intros; reflexivity.
+  Qed.
+
+  Lemma nnrc_if_false_eq (a b:nnrc) :
+    nnrc_eq (NNRCIf (NNRCConst (dbool false)) a b) b.
+  Proof.
+    unfold nnrc_eq; intros; reflexivity.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

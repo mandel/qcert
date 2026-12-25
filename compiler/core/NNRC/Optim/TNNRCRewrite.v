@@ -2103,6 +2103,25 @@ Section TNNRCRewrite.
       + assumption.
   Qed.
 
+  (** An [if] on a boolean constant is one of its branches. *)
+  Lemma tnnrc_if_true_arrow (a b:nnrc) :
+    tnnrc_rewrites_to (NNRCIf (NNRCConst (dbool true)) a b) a.
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_if_true_eq.
+    - intros.
+      nnrc_inverter.
+  Qed.
+
+  Lemma tnnrc_if_false_arrow (a b:nnrc) :
+    tnnrc_rewrites_to (NNRCIf (NNRCConst (dbool false)) a b) b.
+  Proof.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply nnrc_if_false_eq.
+    - intros.
+      nnrc_inverter.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.
