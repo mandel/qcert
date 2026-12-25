@@ -32,6 +32,7 @@ Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
+Require Import NNRCGroupLookup.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1461,6 +1462,19 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (** Membership in the keys of a filtered grouping, tested on the group of
+      the key, found by a lookup *)
+
+  Definition tcontains_group_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "contains/group lookup" (* name *)
+         "Tests membership in the keys of a filtered grouping on the group of the key, found by a lookup" (* description *)
+         "tcontains_group_lookup_fun" (* lemma name *)
+         tcontains_group_lookup_fun (* lemma *).
+
+  Definition tcontains_group_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tcontains_group_lookup_step tcontains_group_lookup_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1499,6 +1513,7 @@ Section NNRCOptimizer.
           ; teither_tree_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
+          ; tcontains_group_lookup_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1538,6 +1553,7 @@ Section NNRCOptimizer.
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
+          ; tcontains_group_lookup_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
