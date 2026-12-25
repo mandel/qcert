@@ -1,0 +1,16 @@
+; Differential test of the JavaScript runtime against the operators extracted
+; from Rocq: gen.exe writes the cases, check.js runs the runtime on them.
+
+(executable
+ (name gen)
+ (libraries qcert_lib)
+ ; an operator without a case in gen.ml is an error
+ (flags (:standard -w +8 -warn-error +8)))
+
+(rule
+ (with-stdout-to cases.jsonl (run ./gen.exe)))
+
+(alias
+ (name runtest)
+ (deps (source_tree ../lib) (source_tree ../runtime))
+ (action (run node %{dep:check.js} %{dep:cases.jsonl})))

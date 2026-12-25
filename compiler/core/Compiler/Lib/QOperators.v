@@ -192,6 +192,8 @@ Module QOperators(runtime:CompilerRuntime).
       := BinaryOperators.OpBagNth.
     Definition opcontains : op 
       := BinaryOperators.OpContains.
+    Definition opbaglookup (s:String.string) : op
+      := BinaryOperators.OpBagLookup s.
     Definition opstringconcat : op 
       := BinaryOperators.OpStringConcat.
     Definition opstringjoin : op 
