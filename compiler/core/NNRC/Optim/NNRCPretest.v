@@ -72,6 +72,18 @@ Section NNRCPretest.
         | _ => None
         end.
 
+    (** A chain of lookups, one of them on a constant: a selection, which may
+        well be empty, so that testing it is worth its cost. *)
+    Fixpoint pretest_selective (s:nnrc) : bool :=
+      match s with
+      | NNRCBinop (OpBagLookup _) s1 v =>
+        match v with
+        | NNRCConst _ | NNRCUnop OpLeft (NNRCConst _) => true
+        | _ => pretest_selective s1
+        end
+      | _ => false
+      end.
+
     (** A boolean expression that does not depend on [dep] and is false only
         if [b] is the empty bag; [None]: nothing better than true. *)
     Fixpoint pretest_walk (dep:list var) (b:nnrc) : option nnrc :=
@@ -97,8 +109,9 @@ Section NNRCPretest.
         else None
       | NNRCUnop OpFlatten (NNRCFor m s b1) =>
         if pretest_indep dep s
-        then lift (fun p =>
-                     NNRCBinop
+        then match pretest_walk (remove string_dec m dep) b1 with
+             | Some p =>
+               Some (NNRCBinop
                        OpLt (NNRCConst (dnat 0%Z))
                        (NNRCUnop
                           OpCount
@@ -107,7 +120,12 @@ Section NNRCPretest.
                              (NNRCFor m s
                                       (NNRCIf p (NNRCUnop OpBag (NNRCConst dunit))
                                               (NNRCConst (dcoll nil)))))))
-                  (pretest_walk (remove string_dec m dep) b1)
+             | None =>
+               if pretest_selective s
+               then Some (NNRCBinop OpLt (NNRCConst (dnat 0%Z))
+                                    (NNRCUnop OpCount s))
+               else None
+             end
         else pretest_walk (m::dep) b1
       | _ => None
       end.
@@ -554,11 +572,31 @@ Section NNRCPretest.
         end.
         simpl in wk.
         case_eq (pretest_indep dep s); intros ind; rewrite ind in wk.
-        + apply some_lift in wk.
-          destruct wk as [q wk ?]; subst p.
-          destruct (IHb _ _ _ ((x,τx)::τo) _ wk (pretest_agree_remove _ _ _ _ _ agt) tyb)
+        + pose proof (pretest_indep_type _ _ _ _ _ ind agt tys) as tyso.
+          case_eq (pretest_walk (remove string_dec x dep) b);
+            [intros q eqq | intros eqq]; rewrite eqq in wk.
+          2: {
+            (* the test that the collection is not empty *)
+            destruct (pretest_selective s); try discriminate wk.
+            invcs wk.
+            split.
+            - simpl. eapply type_cNNRCBinop.
+              + apply type_OpLt.
+              + apply type_cNNRCConst; simpl; repeat constructor.
+              + eapply type_cNNRCUnop; [apply type_OpCount|eauto].
+            - intros cenv σi σo bc bi bo ag ev.
+              destruct (pretest_eval_typed _ _ _ _ _ bc bi tys) as [d [evs dt]].
+              invcs dt; pretest_coll.
+              rename dl into l.
+              assert (evso:=evs).
+              rewrite (pretest_indep_eval _ _ _ _ _ ind ag) in evso.
+              simpl in ev |- *.
+              rewrite evso in ev. rewrite evs.
+              destruct l; [reflexivity|discriminate ev].
+          }
+          invcs wk.
+          destruct (IHb _ _ _ ((x,τx)::τo) _ eqq (pretest_agree_remove _ _ _ _ _ agt) tyb)
             as [tyq evq].
-          pose proof (pretest_indep_type _ _ _ _ _ ind agt tys) as tyso.
           split.
           * simpl. eapply type_cNNRCBinop.
             -- apply type_OpLt.
@@ -1002,6 +1040,69 @@ Section NNRCPretest.
                  (NNRCIf (field_is "segment" "c" "B")
                          (NNRCLet "a" (C "d") pretest_ex_q03_loop) empty) in
       tfor_pretest_fun e = e.
+    Proof. reflexivity. Qed.
+
+    (** *** Loops over a selection *)
+
+    Local Notation lookup a s v := (NNRCBinop (OpBagLookup a) s v).
+    Local Notation left_ e := (NNRCUnop OpLeft e).
+    Local Notation asia := (left_ (NNRCConst (dstring "ASIA"))).
+    Local Notation not_empty s :=
+      (NNRCBinop OpLt (NNRCConst (dnat 0%Z)) (NNRCUnop OpCount s)).
+
+    (* TPC-H q05 in small: the nation [k] comes from the loop on [y], its region
+       is looked up and selected by name below the loop on the line items [l] *)
+    Definition pretest_ex_q05_loop (s body:nnrc) : nnrc :=
+      flatten_for "l" (dot "ls" (V "y")) (flatten_for "x" s body).
+
+    Definition pretest_ex_q05 (s body:nnrc) : nnrc :=
+      flatten_for "y" (C "T")
+        (NNRCEither (dot "k" (V "y"))
+                    "k" (pretest_ex_q05_loop s body) "w" empty).
+
+    Definition pretest_ex_q05_guarded (p s body:nnrc) : nnrc :=
+      flatten_for "y" (C "T")
+        (NNRCEither (dot "k" (V "y"))
+                    "k" (NNRCIf p (pretest_ex_q05_loop s body) empty)
+                    "w" empty).
+
+    Definition pretest_ex_q05_selection : nnrc :=
+      lookup "b" (lookup "a" (C "R") (left_ (V "k"))) asia.
+
+    (* a selection with no test in the body: it must not be empty *)
+    Example pretest_q05 :
+      tfor_pretest_fun
+        (pretest_ex_q05 pretest_ex_q05_selection (bag (V "x")))
+      = pretest_ex_q05_guarded (not_empty pretest_ex_q05_selection)
+                               pretest_ex_q05_selection (bag (V "x")).
+    Proof. reflexivity. Qed.
+
+    Example pretest_q05_twice :
+      let e := pretest_ex_q05 pretest_ex_q05_selection (bag (V "x")) in
+      tfor_pretest_fun (tfor_pretest_fun e) = tfor_pretest_fun e.
+    Proof. reflexivity. Qed.
+
+    (* a lookup by a variable is a join: nothing *)
+    Example pretest_lookup_variable :
+      let e := pretest_ex_q05 (lookup "a" (C "R") (left_ (V "k")))
+                              (bag (V "x")) in
+      tfor_pretest_fun e = e.
+    Proof. reflexivity. Qed.
+
+    (* a single lookup by a constant *)
+    Example pretest_lookup_constant :
+      let s := lookup "a" (dot "rs" (V "k")) asia in
+      tfor_pretest_fun (pretest_ex_q05 s (bag (V "x")))
+      = pretest_ex_q05_guarded (not_empty s) s (bag (V "x")).
+    Proof. reflexivity. Qed.
+
+    (* a test of the body is preferred to the test of the collection *)
+    Example pretest_lookup_body_test :
+      let body := NNRCIf (name_is "k" "A") (bag (V "x")) empty in
+      tfor_pretest_fun (pretest_ex_q05 pretest_ex_q05_selection body)
+      = pretest_ex_q05_guarded
+          (exists_in "x" pretest_ex_q05_selection (name_is "k" "A"))
+          pretest_ex_q05_selection body.
     Proof. reflexivity. Qed.
 
   End examples.
