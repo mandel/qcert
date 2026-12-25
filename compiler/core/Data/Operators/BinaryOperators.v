@@ -64,6 +64,7 @@ Section BinaryOperators.
   | OpBagMax : binary_op                                  (**r bag max *)
   | OpBagNth : binary_op                                  (**r random element in a bag *)
   | OpContains : binary_op                                (**r is an element in a collection *)
+  | OpBagLookup : string -> binary_op                     (**r elements of a bag whose field equals a value *)
   | OpStringConcat : binary_op                            (**r string concatenation *)
   | OpStringJoin : binary_op                              (**r string join *)
   | OpNatBinary : nat_arith_binary_op -> binary_op        (**r arithmetic operators on integers *)
@@ -95,6 +96,7 @@ Section BinaryOperators.
   Proof.
     change (forall x y : binary_op,  {x = y} + {x <> y}).
     decide equality.
+    apply string_dec.
     apply nat_arith_binary_op_eqdec.
     apply float_arith_binary_op_eqdec.
     apply float_compare_binary_op_eqdec.
@@ -159,6 +161,7 @@ Section BinaryOperators.
             | OpBagMax => "OpBagMax"
             | OpBagNth => "OpBagNth"
             | OpContains  => "OpContains"
+            | OpBagLookup s => "(OpBagLookup " ++ s ++ ")"
             | OpStringConcat  => "OpStringConcat"
             | OpStringJoin  => "OpStringJoin"
             | OpNatBinary aop => "(OpNatBinary " ++ (toString aop) ++ ")"
@@ -185,6 +188,7 @@ Tactic Notation "binary_op_cases" tactic(first) ident(c) :=
   | Case_aux c "OpBagMax"%string
   | Case_aux c "OpBagNth"%string
   | Case_aux c "OpContains"%string
+  | Case_aux c "OpBagLookup"%string
   | Case_aux c "OpStringConcat"%string
   | Case_aux c "OpStringJoin"%string
   | Case_aux c "OpNatBinary"%string

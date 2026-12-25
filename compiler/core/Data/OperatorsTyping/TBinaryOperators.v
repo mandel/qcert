@@ -80,6 +80,9 @@ Section TBinaryOperators.
         binary_op_type OpBagNth (Coll τ) Nat (Option τ)
     | type_OpContains {τ} :
         binary_op_type OpContains τ (Coll τ) Bool
+    | type_OpBagLookup {τ τr} s k pf :
+        tdot τr s = Some τ ->
+        binary_op_type (OpBagLookup s) (Coll (Rec k τr pf)) τ (Coll (Rec k τr pf))
     | type_OpStringConcat :
         binary_op_type OpStringConcat String String String
     | type_OpStringJoin :
@@ -112,6 +115,7 @@ Section TBinaryOperators.
     | Case_aux c "type_OpBagMax"%string
     | Case_aux c "type_OpBagNth"%string
     | Case_aux c "type_OpContains"%string
+    | Case_aux c "type_OpBagLookup"%string
     | Case_aux c "type_OpStringConcat"%string
     | Case_aux c "type_OpStringJoin"%string
     | Case_aux c "type_OpNatBinary"%string
@@ -292,6 +296,25 @@ Section TBinaryOperators.
     apply dtrec_full.
     apply rec_concat_with_drec_concat_well_typed; assumption.
   Qed. 
+
+  (** A record whose type has a field [s] has a field [s] *)
+  Lemma typed_record_has_field {k τr pf s τ d} :
+    tdot τr s = Some τ ->
+    d ▹ Rec k τr pf ->
+    exists r x, d = drec r /\ edot r s = Some x.
+  Proof.
+    intros eqdot typ.
+    destruct (data_type_Rec_inv typ) as [r ?]; subst.
+    inversion typ; rtype_equalizer; subst.
+    unfold tdot, edot in *.
+    match goal with
+    | [HF : Forall2 _ r _ |- _ ] =>
+      destruct (Forall2_lookupr_some HF (dec:=ODT_eqdec) (s:=s) (d':=τ))
+        as [x [eqx _]]
+    end.
+    - eapply assoc_lookupr_nodup_sublist; qeauto.
+    - exists r, x; auto.
+  Qed.
 
   (** Main type-soundness lemma for binary operators *)
 
@@ -710,6 +733,25 @@ Section TBinaryOperators.
       + exists (dbool false).
         split; try reflexivity.
         apply dtbool.
+    - Case "type_OpBagLookup"%string.
+      destruct (data_type_Col_inv H) as [dl ?]; subst.
+      apply Col_inv in H.
+      destruct (lift_filter_Forall_exists
+                  (fun y => match y with
+                            | drec r => lift (fun x => if data_eq_dec x d2 then true else false)
+                                             (edot r s)
+                            | _ => None
+                            end) dl) as [l' [eqf _]].
+      + revert H; apply Forall_impl; intros a typa.
+        match goal with
+        | [eqdot : tdot _ s = Some _ |- _ ] =>
+          destruct (typed_record_has_field eqdot typa) as [r [x [? eqx]]]; subst
+        end.
+        rewrite eqx; simpl; eauto.
+      + exists (dcoll l'); split.
+        * unfold bag_lookup; rewrite eqf; reflexivity.
+        * apply dtcoll.
+          eapply lift_filter_Forall; eauto.
     - Case "type_OpStringConcat"%string.
       dependent induction H; dependent induction H0; simpl.
       qeauto.
@@ -789,6 +831,7 @@ Tactic Notation "binary_op_type_cases" tactic(first) ident(c) :=
   | Case_aux c "type_OpBagMax"%string
   | Case_aux c "type_OpBagNth"%string
   | Case_aux c "type_OpContains"%string
+  | Case_aux c "type_OpBagLookup"%string
   | Case_aux c "type_OpStringConcat"%string
   | Case_aux c "type_OpStringJoin"%string
   | Case_aux c "type_OpNatBinary"%string
