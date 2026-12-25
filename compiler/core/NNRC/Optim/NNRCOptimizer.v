@@ -35,6 +35,7 @@ Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
 Require Import NNRCGuardLookup.
 Require Import NNRCHoistLookup.
+Require Import NNRCEmptyLookup.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1613,6 +1614,19 @@ Section NNRCOptimizer.
   Definition tfor_hoist_lookup_step_correct {model:basic_model}
     := mkOptimizerStepModel tfor_hoist_lookup_step tfor_hoist_lookup_fun_correctness.
 
+  (* a flattened loop with, in its body, a loop over a lookup that is computed
+     outside of it: the result is empty when the lookup is. See
+     NNRCEmptyLookup.v. *)
+  Definition tfor_empty_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for empty lookup" (* name *)
+         "Test once, before a loop, that a lookup of its body that does not depend on it is not empty" (* description *)
+         "tfor_empty_lookup_fun" (* lemma name *)
+         tfor_empty_lookup_fun (* lemma *).
+
+  Definition tfor_empty_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_empty_lookup_step tfor_empty_lookup_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1654,6 +1668,7 @@ Section NNRCOptimizer.
           ; tfor_lookup_step
           ; tfor_guard_lookup_step
           ; tfor_hoist_lookup_step
+          ; tfor_empty_lookup_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1696,6 +1711,7 @@ Section NNRCOptimizer.
           ; tfor_lookup_step_correct
           ; tfor_guard_lookup_step_correct
           ; tfor_hoist_lookup_step_correct
+          ; tfor_empty_lookup_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
