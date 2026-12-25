@@ -1569,6 +1569,121 @@ Section NNRCOptimizer.
   Definition teither_scrutinee_step_correct {model:basic_model}
     := mkOptimizerStepModel teither_scrutinee_step teither_scrutinee_fun_correctness.
 
+  (* The same rewrite when the lookup is bound by a let:
+     let t = BagLookup[f](s, v) in ... { b | x in t } ... *)
+  Definition tlet_lookup_key_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    tlet_lookup_key_with (tnnrc_map_deep tfor_lookup_key_fun) e.
+
+  Lemma tlet_lookup_key_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tlet_lookup_key_fun e).
+  Proof.
+    apply tlet_lookup_key_with_correctness.
+    intros; apply tnnrc_map_deep_correctness.
+    apply tfor_lookup_key_fun_correctness.
+  Qed.
+
+  (* Examples of tlet_lookup_key_fun, by computation. *)
+
+  Section tlet_lookup_key_examples.
+    Context {fruntime:foreign_runtime}.
+    Local Open Scope string_scope.
+
+    Let y := NNRCVar "y".
+    Let z := NNRCVar "z".
+    Let t := NNRCVar "t".
+    Let tab := NNRCGetConstant "T".
+    Let empty := NNRCConst (dcoll nil).
+    Let dot (a:string) := NNRCUnop (OpDot a) (NNRCVar "x").
+    Let left (e:nnrc) := NNRCUnop OpLeft e.
+    Let bag (e:nnrc) := NNRCUnop OpBag e.
+    Let flatten (e:nnrc) := NNRCUnop OpFlatten e.
+    Let union (e1 e2:nnrc) := NNRCBinop OpBagUnion e1 e2.
+    Let eq (e1 e2:nnrc) := NNRCBinop OpEqual e1 e2.
+    Let lookup (a:string) (s v:nnrc) := NNRCBinop (OpBagLookup a) s v.
+    (* { x.a | x in t } *)
+    Let keys (a:string) := NNRCFor "x" t (bag (dot a)).
+
+    (* The collection of the loop is still t. *)
+    Example tlet_lookup_key_example_either :
+      let loop (b:nnrc) := flatten (NNRCFor "x" t b) in
+      tlet_lookup_key_fun
+        (NNRCLet "t" (lookup "a" tab (left y))
+                 (loop (NNRCEither (dot "a") "k" (bag (NNRCVar "k")) "r" empty)))
+      = NNRCLet "t" (lookup "a" tab (left y))
+                (loop (NNRCLet "k" y (bag (NNRCVar "k")))).
+    Proof. vm_compute. reflexivity. Qed.
+
+    Example tlet_lookup_key_example_chain :
+      let l := lookup "a" (lookup "b" tab (left z)) (left y) in
+      tlet_lookup_key_fun
+        (NNRCLet "t" l (NNRCFor "x" t (bag (eq (dot "a") (dot "b")))))
+      = NNRCLet "t" l (NNRCFor "x" t (bag (eq (left y) (left z)))).
+    Proof. vm_compute. reflexivity. Qed.
+
+    (* A lookup on t in the body. *)
+    Example tlet_lookup_key_example_lookup_on_t :
+      let l := lookup "a" tab (left y) in
+      let loop (b:nnrc) := NNRCFor "x" (lookup "b" t (left z)) (bag b) in
+      tlet_lookup_key_fun (NNRCLet "t" l (loop (eq (dot "a") (dot "b"))))
+      = NNRCLet "t" l (loop (eq (left y) (left z))).
+    Proof. vm_compute. reflexivity. Qed.
+
+    (* Under a binder of t, t is another bag. *)
+    Example tlet_lookup_key_example_rebound_t :
+      let l := lookup "a" tab y in
+      let inner := NNRCLet "t" tab (keys "a") in
+      tlet_lookup_key_fun (NNRCLet "t" l (union inner (keys "a")))
+      = NNRCLet "t" l (union inner (NNRCFor "x" t (bag y))).
+    Proof. vm_compute. reflexivity. Qed.
+
+    (* Under a binder of y, y is another value. *)
+    Example tlet_lookup_key_example_rebound_y :
+      let l := lookup "a" tab y in
+      let inner := NNRCLet "y" tab (keys "a") in
+      tlet_lookup_key_fun (NNRCLet "t" l (union inner (keys "a")))
+      = NNRCLet "t" l (union inner (NNRCFor "x" t (bag y))).
+    Proof. vm_compute. reflexivity. Qed.
+
+    (* The other uses of t are unchanged. *)
+    Example tlet_lookup_key_example_other_uses :
+      let l := lookup "a" tab y in
+      let uses := union (bag (NNRCUnop OpCount t))
+                        (bag (NNRCUnop (OpRec "r") t)) in
+      tlet_lookup_key_fun (NNRCLet "t" l (union uses (keys "a")))
+      = NNRCLet "t" l (union uses (NNRCFor "x" t (bag y))).
+    Proof. vm_compute. reflexivity. Qed.
+
+    Example tlet_lookup_key_example_no_lookup :
+      let e := NNRCLet "t" tab (keys "a") in
+      tlet_lookup_key_fun e = e.
+    Proof. vm_compute. reflexivity. Qed.
+
+    Example tlet_lookup_key_example_not_cheap :
+      let e := NNRCLet "t" (lookup "a" tab (NNRCUnop (OpDot "c") y))
+                       (keys "a") in
+      tlet_lookup_key_fun e = e.
+    Proof. vm_compute. reflexivity. Qed.
+
+    Example tlet_lookup_key_example_twice :
+      let e := NNRCLet "t" (lookup "a" tab (left y))
+                       (NNRCFor "x" t
+                                (NNRCEither (dot "a") "k" (bag (NNRCVar "k"))
+                                            "r" empty)) in
+      tlet_lookup_key_fun (tlet_lookup_key_fun e) = tlet_lookup_key_fun e.
+    Proof. vm_compute. reflexivity. Qed.
+
+  End tlet_lookup_key_examples.
+
+  Definition tlet_lookup_key_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "let/lookup key" (* name *)
+         "In the body of a let of a lookup, replace the field looked up by the value looked up in the loops over the variable" (* description *)
+         "tlet_lookup_key_fun" (* lemma name *)
+         tlet_lookup_key_fun (* lemma *).
+
+  Definition tlet_lookup_key_step_correct {model:basic_model}
+    := mkOptimizerStepModel tlet_lookup_key_step tlet_lookup_key_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1609,6 +1724,7 @@ Section NNRCOptimizer.
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
           ; tfor_lookup_key_step
+          ; tlet_lookup_key_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1650,6 +1766,7 @@ Section NNRCOptimizer.
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
           ; tfor_lookup_key_step_correct
+          ; tlet_lookup_key_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}

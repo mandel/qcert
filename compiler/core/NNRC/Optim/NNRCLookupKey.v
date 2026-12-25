@@ -490,3 +490,275 @@ Definition tfor_lookup_key_step {fruntime:foreign_runtime}
 
 Definition tfor_lookup_key_step_correct {model:basic_model}
   := mkOptimizerStepModel tfor_lookup_key_step tfor_lookup_key_fun_correctness.
+
+(** * "let/lookup key": the lookup is bound by a let *)
+
+(** In [let t = L in body], where [L] is a chain of lookups, every element of
+    [t] already has the fields of [L]: [t] is equal to the chain of the same
+    lookups applied to [t] itself. Writing that chain in place of [t] makes the
+    loops over [t] loops over a lookup; [f] rewrites them, and the chain is
+    then replaced by [t] again. *)
+
+Section NNRCLetLookupKey.
+  Local Open Scope nnrc_scope.
+  Context {fruntime:foreign_runtime}.
+
+  (** The lookups of [keys] around [e]. *)
+  Definition lookup_key_wrap (keys:list (string * nnrc)) (e:nnrc) : nnrc :=
+    fold_right (fun fv acc => NNRCBinop (OpBagLookup (fst fv)) acc (snd fv)) e keys.
+
+  (** [f] is the rewrite applied to the body while [t] is written as a chain. *)
+  Definition tlet_lookup_key_with (f:nnrc -> nnrc) (e:nnrc) : nnrc :=
+    match e with
+    | NNRCLet t l body =>
+      match lookup_key_fields t l with
+      | nil => e
+      | keys =>
+        let w := lookup_key_wrap keys (NNRCVar t) in
+        let avoid := t :: concat (map (fun fv => nnrc_free_vars (snd fv)) keys) in
+        let body1 := nnrc_replace (NNRCVar t) w avoid body in
+        let body2 := f body1 in
+        let body3 := nnrc_replace w (NNRCVar t) avoid body2 in
+        NNRCLet t l body3
+      end
+    | _ => e
+    end.
+
+End NNRCLetLookupKey.
+
+Section TNNRCLetLookupKey.
+  Local Open Scope nnrc_scope.
+  Context {m:basic_model}.
+
+  Transparent nnrc_type.
+  Transparent nnrc_eval.
+  Transparent nnrc_to_nnrc_base.
+
+  (** Looking up a field that all the records already have keeps them all. *)
+  Lemma bag_lookup_all f v l :
+    (forall d, In d l -> exists r, d = drec r /\ edot r f = Some v) ->
+    bag_lookup f l v = Some l.
+  Proof.
+    unfold bag_lookup.
+    induction l as [|a l IHl]; simpl; intros Hall; trivial.
+    destruct (Hall a (or_introl eq_refl)) as [r [E Hr]]; subst a.
+    rewrite Hr; simpl.
+    rewrite IHl by auto.
+    destruct (data_eq_dec v v) as [_|n]; [reflexivity|elim n; reflexivity].
+  Qed.
+
+  (** A key has a value even when the collection is empty. *)
+  Lemma lookup_key_fields_value h cenv env x s f v d :
+    In (f, v) (lookup_key_fields x s) ->
+    @nnrc_eval _ h cenv env s = Some d ->
+    exists l dv, d = dcoll l /\ @nnrc_eval _ h cenv env v = Some dv
+                 /\ forall z, In z l -> exists r, z = drec r /\ edot r f = Some dv.
+  Proof.
+    revert d; induction s; simpl; intros dx Hin Hs; try contradiction.
+    destruct b; try contradiction.
+    unfold nnrc_eval in Hs; simpl in Hs.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base s1))
+      as [d1| ] eqn:Hs1; simpl in Hs; try discriminate.
+    destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base s2))
+      as [d2| ] eqn:Hs2; simpl in Hs; try discriminate.
+    destruct d1 as [ | | | | |l1| | | | | ]; try discriminate.
+    destruct (bag_lookup s l1 d2) as [l2| ] eqn:Hl; simpl in Hs; try discriminate.
+    inversion Hs; subst dx; clear Hs.
+    assert (Htail: In (f, v) (lookup_key_fields x s1) ->
+                   exists l dv, dcoll l2 = dcoll l
+                                /\ @nnrc_eval _ h cenv env v = Some dv
+                                /\ forall z, In z l ->
+                                     exists r, z = drec r /\ edot r f = Some dv).
+    { intros Hin1.
+      destruct (IHs1 (dcoll l1) Hin1) as [lx [dv [E [Hv Helts]]]].
+      { unfold nnrc_eval; exact Hs1. }
+      inversion E; subst lx.
+      exists l2, dv; split; [reflexivity|split; trivial].
+      intros z Hz; apply Helts; apply (bag_lookup_elements _ _ _ _ _ Hl Hz). }
+    destruct (lookup_key_cheap s2
+              && (if in_dec string_dec x (nnrc_free_vars s2) then false else true));
+      auto.
+    destruct Hin as [E|Hin]; auto.
+    inversion E; subst; clear E.
+    exists l2, d2; split; [reflexivity|split].
+    - unfold nnrc_eval; exact Hs2.
+    - intros z Hz; apply (bag_lookup_elements _ _ _ _ _ Hl Hz).
+  Qed.
+
+  (** Where [t] is bound to the value of [l], the chain around [t] is [t]. *)
+  Lemma lookup_key_wrap_eval h cenv env t l d keys :
+    incl keys (lookup_key_fields t l) ->
+    @nnrc_eval _ h cenv env l = Some d ->
+    @nnrc_eval _ h cenv ((t,d)::env) (lookup_key_wrap keys (NNRCVar t)) = Some d.
+  Proof.
+    intros Hincl Hl.
+    induction keys as [|[f v] keys IHkeys]; simpl.
+    - unfold nnrc_eval; simpl.
+      unfold var in *; destruct (equiv_dec t t) as [_|n];
+        [reflexivity|elim n; reflexivity].
+    - assert (Hin: In (f, v) (lookup_key_fields t l))
+        by (apply Hincl; simpl; auto).
+      destruct (lookup_key_fields_value h cenv env t l f v d Hin Hl)
+        as [lx [dv [E [Hv Helts]]]]; subst d.
+      assert (Hv': @nnrc_eval _ h cenv ((t,dcoll lx)::env) v = Some dv).
+      { pose proof (@nnrc_eval_remove_free_env _ h cenv nil t (dcoll lx) env v
+                      (lookup_key_fields_nin t l f v Hin)) as R.
+        simpl app in R; rewrite R; exact Hv. }
+      assert (IH: @nnrc_eval _ h cenv ((t,dcoll lx)::env)
+                             (lookup_key_wrap keys (NNRCVar t)) = Some (dcoll lx))
+        by (apply IHkeys; intros z Hz; apply Hincl; simpl; auto).
+      unfold nnrc_eval in IH, Hv' |- *; simpl.
+      rewrite IH, Hv'; simpl.
+      rewrite (bag_lookup_all f dv lx Helts); reflexivity.
+  Qed.
+
+  (** The type of a chain of lookups is a collection type. *)
+  Lemma lookup_key_fields_coll_type τcenv τenv x s f v σ :
+    In (f, v) (lookup_key_fields x s) ->
+    nnrc_type τcenv τenv s σ ->
+    exists τ, σ = Coll τ.
+  Proof.
+    unfold nnrc_type.
+    destruct s; simpl; intros Hin Ht; try contradiction.
+    destruct b; try contradiction.
+    inversion Ht; subst.
+    match goal with
+    | H: binary_op_type (OpBagLookup _) _ _ _ |- _ => inversion H; subst
+    end.
+    eauto.
+  Qed.
+
+  (** The chain around [t] has the type of the value bound to [t]. *)
+  Lemma lookup_key_wrap_type τcenv τenv t l σ keys :
+    incl keys (lookup_key_fields t l) ->
+    nnrc_type τcenv τenv l σ ->
+    nnrc_type τcenv ((t,σ)::τenv) (lookup_key_wrap keys (NNRCVar t)) σ.
+  Proof.
+    intros Hincl Hl.
+    induction keys as [|[f v] keys IHkeys]; simpl.
+    - unfold nnrc_type; simpl.
+      apply type_cNNRCVar; simpl.
+      unfold var in *; destruct (equiv_dec t t) as [_|n];
+        [reflexivity|elim n; reflexivity].
+    - assert (Hin: In (f, v) (lookup_key_fields t l))
+        by (apply Hincl; simpl; auto).
+      destruct (lookup_key_fields_coll_type τcenv τenv t l f v σ Hin Hl)
+        as [τ₁ E]; subst σ.
+      destruct (lookup_key_fields_type τcenv τenv t l f v τ₁ Hin Hl)
+        as [κ [τr [pf [τ [E [Hdot Hv]]]]]]; subst τ₁.
+      unfold nnrc_type; simpl.
+      eapply type_cNNRCBinop.
+      + eapply type_OpBagLookup; exact Hdot.
+      + apply IHkeys; intros z Hz; apply Hincl; simpl; auto.
+      + apply (@nnrc_type_remove_free_env _ τcenv nil t (Coll (Rec κ τr pf))
+                                          τenv v τ
+                                          (lookup_key_fields_nin t l f v Hin)).
+        exact Hv.
+  Qed.
+
+  (** A chain of lookups has the type of its innermost collection. *)
+  Lemma lookup_key_wrap_type_inv τcenv τenv keys e σ :
+    nnrc_type τcenv τenv (lookup_key_wrap keys e) σ ->
+    nnrc_type τcenv τenv e σ.
+  Proof.
+    unfold nnrc_type.
+    revert σ; induction keys as [|[f v] keys IHkeys]; simpl; intros σ Ht; trivial.
+    inversion Ht; subst.
+    match goal with
+    | H: binary_op_type (OpBagLookup _) _ _ _ |- _ => inversion H; subst
+    end.
+    apply IHkeys; assumption.
+  Qed.
+
+  Lemma lookup_key_wrap_free_vars keys e :
+    incl (nnrc_free_vars (lookup_key_wrap keys e))
+         (nnrc_free_vars e
+                         ++ concat (map (fun fv => nnrc_free_vars (snd fv)) keys)).
+  Proof.
+    induction keys as [|fv keys IHkeys]; simpl; intros z Hz.
+    - rewrite app_nil_r; exact Hz.
+    - rewrite !in_app_iff.
+      apply in_app_iff in Hz; destruct Hz as [Hz|Hz]; auto.
+      apply IHkeys in Hz; apply in_app_iff in Hz; tauto.
+  Qed.
+
+  (** Changing the body of a let, knowing what the variable is bound to. *)
+  Lemma tlet_body_arrow (t:var) (l b1 b2:nnrc) :
+    (forall h cenv env d,
+        @nnrc_eval _ h cenv env l = Some d ->
+        @nnrc_eval _ h cenv ((t,d)::env) b1 = @nnrc_eval _ h cenv ((t,d)::env) b2) ->
+    (forall τcenv τenv σ τ,
+        nnrc_type τcenv τenv l σ ->
+        nnrc_type τcenv ((t,σ)::τenv) b1 τ ->
+        nnrc_type τcenv ((t,σ)::τenv) b2 τ) ->
+    tnnrc_rewrites_to (NNRCLet t l b1) (NNRCLet t l b2).
+  Proof.
+    intros Heval Htype.
+    apply nnrc_rewrites_typed_with_untyped.
+    - intros h cenv env _ _.
+      unfold nnrc_eval in *; simpl.
+      destruct (nnrc_core_eval h cenv env (nnrc_to_nnrc_base l))
+        as [d| ] eqn:Hl; trivial.
+      apply Heval; exact Hl.
+    - intros τcenv τenv τout Ht.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *.
+      inversion Ht; subst.
+      econstructor; [eassumption| ].
+      eapply Htype; eassumption.
+  Qed.
+
+  Lemma tlet_lookup_key_with_correctness (f:nnrc -> nnrc) :
+    (forall e, tnnrc_rewrites_to e (f e)) ->
+    forall e, tnnrc_rewrites_to e (tlet_lookup_key_with f e).
+  Proof.
+    intros Hf e.
+    destruct e as [ | | | | |t l body| | | | ]; try reflexivity.
+    unfold tlet_lookup_key_with.
+    destruct (lookup_key_fields t l) as [|k0 ks] eqn:Hkeys; [reflexivity| ].
+    rewrite <- Hkeys.
+    set (keys := lookup_key_fields t l).
+    set (w := lookup_key_wrap keys (NNRCVar t)).
+    set (avoid := t :: concat (map (fun fv => nnrc_free_vars (snd fv)) keys)).
+    cbv zeta.
+    assert (Hincl: incl keys (lookup_key_fields t l)) by apply incl_refl.
+    assert (Hp: incl (nnrc_free_vars (NNRCVar t)) avoid)
+      by (intros z [?|[]]; subst; simpl; auto).
+    assert (Hw: incl (nnrc_free_vars w) avoid)
+      by (intros z Hz; apply lookup_key_wrap_free_vars in Hz; exact Hz).
+    assert (Heq: forall h cenv env d,
+               @nnrc_eval _ h cenv env l = Some d ->
+               @nnrc_eval _ h cenv ((t,d)::env) (NNRCVar t)
+               = @nnrc_eval _ h cenv ((t,d)::env) w).
+    { intros h cenv env d Hl; unfold w.
+      rewrite (lookup_key_wrap_eval h cenv env t l d keys Hincl Hl).
+      unfold nnrc_eval; simpl.
+      unfold var in *; destruct (equiv_dec t t) as [_|n];
+        [reflexivity|elim n; reflexivity]. }
+    set (body1 := nnrc_replace (NNRCVar t) w avoid body).
+    etransitivity; [apply (tlet_body_arrow t l body body1)| ].
+    - intros h cenv env d Hl; unfold body1; symmetry.
+      apply nnrc_replace_eval; auto.
+    - intros τcenv τenv σ τ Hl Hb; unfold body1.
+      apply nnrc_replace_type; trivial.
+      intros τ' Ht.
+      assert (E: τ' = σ).
+      { unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+        match goal with
+        | H: lookup _ _ t = Some _ |- _ => simpl in H; rename H into Hlk
+        end.
+        unfold var in *; destruct (equiv_dec t t) as [_|n];
+          [congruence|elim n; reflexivity]. }
+      subst τ'; apply (lookup_key_wrap_type _ _ t l); trivial.
+    - etransitivity;
+        [apply tproper_NNRCLet; [reflexivity|reflexivity|apply (Hf body1)]| ].
+      apply tlet_body_arrow.
+      + intros h cenv env d Hl; symmetry.
+        apply nnrc_replace_eval; auto.
+        symmetry; auto.
+      + intros τcenv τenv σ τ Hl Hb.
+        apply nnrc_replace_type; trivial.
+        intros τ' Ht.
+        apply (lookup_key_wrap_type_inv _ _ keys); exact Ht.
+  Qed.
+
+End TNNRCLetLookupKey.
