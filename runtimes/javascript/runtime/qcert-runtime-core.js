@@ -424,7 +424,8 @@ function bagLookupFilter(b, s, v) {
 }
 /* bagLookup is bagLookupFilter with an index, for repeated lookups, and
  * contains is containsScan with one, for repeated tests.  Neither indexes an
- * array that it searches only once, such as a bag computed in an outer loop.
+ * array that it searches only once, such as a bag computed in an outer loop,
+ * and both only scan a short bag, without recording anything.
  *
  * An index relies on this: the array of a collection only grows (union and
  * arrayPush append to it), and its elements do not change.  So a position below
@@ -434,10 +435,13 @@ function bagLookupFilter(b, s, v) {
  */
 /* array -> field or bagElements -> index, or null when that field has been looked
  * up once (by bagLookup), or the elements tested once (by contains).  An array
- * that contains has tested once, and nothing else has searched, maps to null. */
+ * that contains has tested once, and nothing else has searched, maps to null.
+ * Only the searches of bags that are not short are recorded: an array that grows
+ * starts being recorded then. */
 const bagIndexes = new WeakMap();
 const bagElements = Symbol('elements'); /* the index of contains, not a field */
 const containsIndexLength = 8; /* contains only scans a shorter bag: cheaper than an index */
+const bagLookupIndexLength = 8; /* bagLookup only scans a shorter bag: cheaper than an index */
 function bagFields(content) {
   let fields = bagIndexes.get(content);
   if (!fields) {
@@ -541,13 +545,17 @@ function bagIndex(content, s) {
   }
   return index;
 }
+/* A bag shorter than bagLookupIndexLength is only scanned. */
 function bagLookup(b, s, v) {
   const content = unboxColl(b);
-  const key = simpleKey(v);
-  if (key === null || !Array.isArray(content)) {
+  const length = collLength(b);
+  if (!Array.isArray(content) || length < bagLookupIndexLength) {
     return bagLookupFilter(b, s, v);
   }
-  const length = collLength(b);
+  const key = simpleKey(v);
+  if (key === null) {
+    return bagLookupFilter(b, s, v);
+  }
   const index = bagIndex(content, s);
   if (index === null) {
     return bagLookupFilter(b, s, v);
