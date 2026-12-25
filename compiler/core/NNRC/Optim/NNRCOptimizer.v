@@ -23,6 +23,7 @@ Require Import Equivalence.
 Require Import Morphisms.
 Require Import Setoid.
 Require Import EquivDec.
+Require Import Lia.
 Require Import Program.
 Require Import Utils.
 Require Import DataSystem.
@@ -1168,6 +1169,66 @@ Section NNRCOptimizer.
     | _ => e
     end.
 
+  Lemma nnrc_count_tree_size {fruntime:foreign_runtime} b b' :
+    nnrc_count_tree b = Some b' -> nnrc_size b' <= nnrc_size b.
+  Proof.
+    revert b'; induction b; intros b' Hb; simpl in Hb; try discriminate.
+    - destruct d; try discriminate.
+      destruct l; try discriminate.
+      inversion Hb; subst; simpl; lia.
+    - destruct u; try discriminate.
+      inversion Hb; subst; simpl.
+      generalize (NNRCSize.nnrc_size_nzero b); lia.
+    - destruct (nnrc_count_tree b2); try discriminate.
+      inversion Hb; subst; simpl.
+      specialize (IHb2 _ eq_refl); lia.
+    - destruct (nnrc_count_tree b2); try discriminate.
+      destruct (nnrc_count_tree b3); try discriminate.
+      inversion Hb; subst; simpl.
+      specialize (IHb2 _ eq_refl); specialize (IHb3 _ eq_refl); lia.
+    - destruct (nnrc_count_tree b2); try discriminate.
+      destruct (nnrc_count_tree b3); try discriminate.
+      inversion Hb; subst; simpl.
+      specialize (IHb2 _ eq_refl); specialize (IHb3 _ eq_refl); lia.
+  Qed.
+
+  Lemma tcount_tree_fun_size {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_size (tcount_tree_fun e) <= nnrc_size e.
+  Proof.
+    destruct e; try apply le_n.
+    destruct u; try apply le_n.
+    destruct e; try apply le_n.
+    destruct u; try apply le_n.
+    destruct e; try apply le_n.
+    simpl.
+    destruct (nnrc_count_tree e2) as [b'| ] eqn:E; try apply le_n.
+    apply nnrc_count_tree_size in E.
+    simpl; lia.
+  Qed.
+
+  Lemma tcount_tree_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tcount_tree_fun e).
+  Proof.
+    destruct e; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e; try reflexivity.
+    simpl.
+    destruct (nnrc_count_tree e2) as [b'| ] eqn:E; try reflexivity.
+    apply tcount_over_flat_for_tree_arrow; assumption.
+  Qed.
+
+  Definition tcount_tree_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "count/flatten/for tree" (* name *)
+         "Replace by unit the elements of a tree of if/either/let of which only the number is used" (* description *)
+         "tcount_tree_fun" (* lemma name *)
+         tcount_tree_fun (* lemma *).
+
+  Definition tcount_tree_step_correct {model:basic_model}
+    := mkOptimizerStepModel tcount_tree_step tcount_tree_fun_correctness.
+
   (* Three nested either then an if, as for an exists over joined tables *)
   Example tcount_tree_nested_either {fruntime:foreign_runtime}
           (h a b c t record:nnrc) (v xl xl2 xl3 xr:var) :
@@ -1578,6 +1639,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; tcount_tree_step
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
@@ -1617,6 +1679,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; tcount_tree_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct

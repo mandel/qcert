@@ -2248,6 +2248,27 @@ Section NNRCRewrite.
     | _ => None
     end.
 
+  (** Two loops whose bodies compute collections of the same length on each
+      element of the source have flattened results of the same length. *)
+  Lemma nnrc_count_tree_flatten_length {A} (f g:A -> option data) (l:list A) :
+    (forall x, In x l ->
+               exists r r', f x = Some (dcoll r) /\ g x = Some (dcoll r')
+                            /\ length r = length r') ->
+    exists s s' r r',
+      lift_map f l = Some s /\ lift_map g l = Some s'
+      /\ oflatten s = Some r /\ oflatten s' = Some r' /\ length r = length r'.
+  Proof.
+    induction l; intros H.
+    - exists nil, nil, nil, nil; simpl; repeat split; reflexivity.
+    - destruct (H a (or_introl eq_refl)) as [r1 [r1' [e1 [e1' len1]]]].
+      destruct IHl as [s [s' [r [r' [es [es' [er [er' len]]]]]]]].
+      { intros; apply H; simpl; auto. }
+      exists (dcoll r1 :: s), (dcoll r1' :: s'), (r1 ++ r), (r1' ++ r').
+      simpl; rewrite e1, e1', es, es'.
+      repeat split; try (apply oflatten_cons; assumption).
+      repeat rewrite app_length; congruence.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.
