@@ -187,9 +187,9 @@ function arrayLength(v) {
   return BigInt(v.$length);
 }
 function arrayPush(v1,v2) {
-  const content1 = unboxColl(v1);
+  let content1 = unboxColl(v1);
   if (content1.length !== collLength(v1)) {
-	  content1 = content1.slice(0, collLength(length));
+	  content1 = content1.slice(0, collLength(v1));
   }
   content1.push(v2);
   return boxColl(content1);
