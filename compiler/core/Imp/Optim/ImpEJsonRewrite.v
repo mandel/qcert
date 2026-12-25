@@ -515,4 +515,79 @@ Section ImpEJsonRewrite.
 
   End ExamplesRecConcatFuse.
 
+  (* Union with a one-element array:
+       union(a, array(x))  becomes  arrayPush(a, x) *)
+  Section ArrayUnionPush.
+
+    (* union(a, array(x)) is a push of x onto a *)
+    Definition imp_ejson_union_push
+               (e:@imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op)
+      : imp_ejson_expr :=
+      match e with
+      | ImpExprRuntimeCall EJsonRuntimeUnion
+          (a :: ImpExprRuntimeCall EJsonRuntimeArray (x :: nil) :: nil) =>
+        ImpExprRuntimeCall EJsonRuntimeArrayPush (a :: x :: nil)
+      | _ => e
+      end.
+
+  End ArrayUnionPush.
+
+  Section CorrectnessArrayUnionPush.
+
+    Lemma imp_ejson_union_push_correct h (σ:pd_jbindings)
+          (e:@imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op) :
+      imp_ejson_expr_eval h σ e = imp_ejson_expr_eval h σ (imp_ejson_union_push e).
+    Proof.
+      destruct e as [| | | |rt el]; try reflexivity;
+        destruct rt; try reflexivity;
+          destruct el as [|a [|b l]]; try reflexivity;
+            destruct b as [| | | |rt' el']; try reflexivity;
+              destruct rt'; try reflexivity;
+                destruct el' as [|x [|]]; try reflexivity;
+                  destruct l; try reflexivity.
+      unfold imp_ejson_union_push, imp_ejson_expr_eval; simpl.
+      repeat match goal with
+             | |- context [@ImpEval.imp_expr_eval ?a ?b ?c ?d ?n ?r ?o σ ?e] =>
+               destruct (@ImpEval.imp_expr_eval a b c d n r o σ e); simpl
+             end; reflexivity.
+    Qed.
+
+  End CorrectnessArrayUnionPush.
+
+  Section ExamplesArrayUnionPush.
+
+    Local Open Scope string_scope.
+
+    Local Notation union a b := (ImpExprRuntimeCall EJsonRuntimeUnion [a; b]).
+    Local Notation array el := (ImpExprRuntimeCall EJsonRuntimeArray el).
+    Local Notation v := (ImpExprVar "v").
+    Local Notation w := (ImpExprVar "w").
+    Local Notation x := (ImpExprVar "x").
+    Local Notation y := (ImpExprVar "y").
+
+    Local Notation push e :=
+      (imp_ejson_union_push
+         (e : @imp_ejson_expr foreign_ejson_model foreign_ejson_runtime_op)).
+
+    Example imp_ejson_union_push_singleton :
+      push (union v (array [x])) = ImpExprRuntimeCall EJsonRuntimeArrayPush [v; x].
+    Proof. reflexivity. Qed.
+
+    (* an array of two elements: unchanged *)
+    Example imp_ejson_union_push_two :
+      push (union v (array [x; y])) = union v (array [x; y]).
+    Proof. reflexivity. Qed.
+
+    (* the right side is not an array literal: unchanged *)
+    Example imp_ejson_union_push_variable :
+      push (union v w) = union v w.
+    Proof. reflexivity. Qed.
+
+    (* the one-element array on the left: unchanged *)
+    Example imp_ejson_union_push_left :
+      push (union (array [x]) v) = union (array [x]) v.
+    Proof. reflexivity. Qed.
+
+  End ExamplesArrayUnionPush.
+
 End ImpEJsonRewrite.
