@@ -19,7 +19,10 @@
 
     where [p] is computed from [b] and is false only if every iteration
     gives the empty bag. The condition may be deep in [b], below lets, null
-    tests, other tests and other flattened loops. *)
+    tests, other tests and other flattened loops.
+
+    The step is applied to a loop, and guards the next loops down the lets and
+    guards of its body whose condition depends on the scope of that loop. *)
 
 Require Import String.
 Require Import List.
@@ -67,11 +70,6 @@ Section NNRCPretest.
         | _ => None
         end.
 
-    (** [p] holds for some element [m] of [s]. This is not written with a
-        flattened loop, which the rewrite would guard again. *)
-    Definition pretest_exists (m:var) (s p:nnrc) : nnrc :=
-      NNRCBinop OpContains (NNRCConst (dbool true)) (NNRCFor m s p).
-
     (** A boolean expression that does not depend on [dep] and is false only
         if [b] is the empty bag; [None]: nothing better than true. *)
     Fixpoint pretest_walk (dep:list var) (b:nnrc) : option nnrc :=
@@ -97,7 +95,16 @@ Section NNRCPretest.
         else None
       | NNRCUnop OpFlatten (NNRCFor m s b1) =>
         if pretest_indep dep s
-        then lift (pretest_exists m s)
+        then lift (fun p =>
+                     NNRCBinop
+                       OpLt (NNRCConst (dnat 0%Z))
+                       (NNRCUnop
+                          OpCount
+                          (NNRCUnop
+                             OpFlatten
+                             (NNRCFor m s
+                                      (NNRCIf p (NNRCUnop OpBag (NNRCConst dunit))
+                                              (NNRCConst (dcoll nil)))))))
                   (pretest_walk (remove string_dec m dep) b1)
         else pretest_walk (m::dep) b1
       | _ => None
@@ -114,21 +121,46 @@ Section NNRCPretest.
       | _ => c
       end.
 
-    (** The step guards the loops that are immediate sub-expressions of [e],
-        except when [e] is already the guard of its own loop: applied again, it
-        changes nothing. *)
+    (** The conditions that do not mention [x]. *)
+    Definition pretest_forget (x:var) (known:list nnrc) : list nnrc :=
+      filter (fun c => if in_dec string_dec x (nnrc_free_vars c)
+                    then false else true) known.
+
+    (** [b] is in the body of a loop; [scope]: the variables bound since that
+        loop, its own included; [known]: the conditions tested on the way. The
+        next loop down the lets and guards of [b] is guarded if its condition
+        depends on the scope (otherwise the condition belongs outside of the
+        loop around) and is not tested already. *)
+    Fixpoint pretest_place (scope:list var) (known:list nnrc) (b:nnrc) : nnrc :=
+      match b with
+      | NNRCIf c b1 b2 =>
+        if pretest_empty b2
+        then NNRCIf c (pretest_place scope (c::known) b1) b2
+        else b
+      | NNRCLet x e b1 =>
+        NNRCLet x e (pretest_place (x::scope) (pretest_forget x known) b1)
+      | NNRCEither e xl b1 xr b2 =>
+        if pretest_empty b2
+        then NNRCEither e xl
+                        (pretest_place (xl::scope) (pretest_forget xl known) b1)
+                        xr b2
+        else b
+      | NNRCUnop OpFlatten (NNRCFor m s b1) =>
+        match pretest_walk (m::nil) b1 with
+        | Some p =>
+          if pretest_indep scope p
+             || existsb (fun c => if nnrc_eqdec p c then true else false) known
+          then b
+          else NNRCIf p b (NNRCConst (dcoll nil))
+        | None => b
+        end
+      | _ => b
+      end.
+
     Definition tfor_pretest_fun (e:nnrc) : nnrc :=
       match e with
-      | NNRCIf c e1 e2 =>
-        if nnrc_eqdec (pretest_guard e1) e then e
-        else NNRCIf (pretest_guard c) (pretest_guard e1) (pretest_guard e2)
-      | NNRCUnop u e1 => NNRCUnop u (pretest_guard e1)
-      | NNRCBinop b e1 e2 => NNRCBinop b (pretest_guard e1) (pretest_guard e2)
-      | NNRCLet x e1 e2 => NNRCLet x (pretest_guard e1) (pretest_guard e2)
-      | NNRCFor x e1 e2 => NNRCFor x (pretest_guard e1) (pretest_guard e2)
-      | NNRCEither e0 xl e1 xr e2 =>
-        NNRCEither (pretest_guard e0) xl (pretest_guard e1) xr (pretest_guard e2)
-      | NNRCGroupBy g sl e1 => NNRCGroupBy g sl (pretest_guard e1)
+      | NNRCUnop OpFlatten (NNRCFor y u b) =>
+        NNRCUnop OpFlatten (NNRCFor y u (pretest_place (y::nil) nil b))
       | _ => e
       end.
 
@@ -162,29 +194,16 @@ Section NNRCPretest.
     Local Notation empty := (NNRCConst (dcoll nil)).
     Local Notation bag e := (NNRCUnop OpBag e).
     Local Notation flatten_for x s b := (NNRCUnop OpFlatten (NNRCFor x s b)).
-    Local Notation name_is x s :=
-      (NNRCBinop OpEqual (dot "name" (V x)) (NNRCConst (dstring s))).
+    Local Notation field_is a x s :=
+      (NNRCBinop OpEqual (dot a (V x)) (NNRCConst (dstring s))).
+    Local Notation name_is x s := (field_is "name" x s).
+    Local Notation exists_in m s p :=
+      (NNRCBinop OpLt (NNRCConst (dnat 0%Z))
+                 (NNRCUnop OpCount
+                           (flatten_for m s
+                              (NNRCIf p (bag (NNRCConst dunit)) empty)))).
 
-    (* TPC-H q07 in small: the nations [n] depend on nothing, the [m] on [x] *)
-    Definition pretest_ex_q07_body : nnrc :=
-      flatten_for "n" (C "N")
-        (flatten_for "m" (dot "ms" (V "x"))
-           (NNRCIf (NNRCBinop OpOr
-                      (NNRCBinop OpAnd (name_is "n" "A") (name_is "m" "B"))
-                      (NNRCBinop OpAnd (name_is "n" "B") (name_is "m" "A")))
-                   (bag (V "x")) empty)).
-
-    Definition pretest_ex_q07 : nnrc :=
-      flatten_for "x" (C "T") pretest_ex_q07_body.
-
-    Definition pretest_ex_q07_guard : nnrc :=
-      NNRCIf (pretest_exists "n" (C "N")
-                (NNRCBinop OpOr (name_is "n" "A") (name_is "n" "B")))
-             pretest_ex_q07 empty.
-
-    Example pretest_q07 :
-      pretest_guard pretest_ex_q07 = pretest_ex_q07_guard.
-    Proof. reflexivity. Qed.
+    (** *** The condition of a loop *)
 
     (* a test on the loop variable only *)
     Example pretest_loop_variable :
@@ -227,43 +246,81 @@ Section NNRCPretest.
       pretest_guard e = e.
     Proof. reflexivity. Qed.
 
-    (* the step guards the loop from its parent *)
-    Example pretest_under_let :
-      tfor_pretest_fun (NNRCLet "r" pretest_ex_q07 (V "r"))
-      = NNRCLet "r" pretest_ex_q07_guard (V "r").
-    Proof. reflexivity. Qed.
+    (** *** The step *)
 
-    Example pretest_under_let_twice :
-      tfor_pretest_fun (tfor_pretest_fun (NNRCLet "r" pretest_ex_q07 (V "r")))
-      = tfor_pretest_fun (NNRCLet "r" pretest_ex_q07 (V "r")).
-    Proof. reflexivity. Qed.
+    (* TPC-H q07 in small: the nations [n] depend on [k], the [m] on [y] *)
+    Definition pretest_ex_q07_loop : nnrc :=
+      flatten_for "y" (dot "ys" (V "x"))
+        (flatten_for "n" (dot "ns" (V "k"))
+           (flatten_for "m" (dot "ms" (V "y"))
+              (NNRCIf (NNRCBinop OpOr
+                         (NNRCBinop OpAnd (name_is "n" "A") (name_is "m" "B"))
+                         (NNRCBinop OpAnd (name_is "n" "B") (name_is "m" "A")))
+                      (bag (V "y")) empty))).
 
-    Example pretest_guard_node :
-      tfor_pretest_fun pretest_ex_q07_guard = pretest_ex_q07_guard.
-    Proof. reflexivity. Qed.
-
-    (* A test that depends on neither loop variable: once the inner loop and
-       the outer loop are guarded, no sub-expression is changed any more,
-       the existence test included. *)
-    Definition pretest_ex_nested : nnrc :=
+    Definition pretest_ex_q07 : nnrc :=
       flatten_for "x" (C "T")
-        (NNRCIf (C "k")
-                (flatten_for "n" (C "N") (NNRCIf (C "k") (bag (V "x")) empty))
+        (NNRCEither (dot "k" (V "x")) "k" pretest_ex_q07_loop "w" empty).
+
+    Definition pretest_ex_q07_test : nnrc :=
+      exists_in "n" (dot "ns" (V "k"))
+                (NNRCBinop OpOr (name_is "n" "A") (name_is "n" "B")).
+
+    (* the loop on [y] is guarded, inside the left branch *)
+    Example pretest_q07 :
+      tfor_pretest_fun pretest_ex_q07
+      = flatten_for "x" (C "T")
+          (NNRCEither (dot "k" (V "x"))
+                      "k" (NNRCIf pretest_ex_q07_test pretest_ex_q07_loop empty)
+                      "w" empty).
+    Proof. reflexivity. Qed.
+
+    Example pretest_q07_twice :
+      tfor_pretest_fun (tfor_pretest_fun pretest_ex_q07)
+      = tfor_pretest_fun pretest_ex_q07.
+    Proof. reflexivity. Qed.
+
+    (* the existence test is itself a loop, which the step leaves alone *)
+    Example pretest_q07_test_stable :
+      nnrc_pretest_cost pretest_ex_q07_test = 0.
+    Proof. reflexivity. Qed.
+
+    (* the condition does not depend on the scope of the outer loop: it is not
+       placed inside of it *)
+    Example pretest_not_in_scope :
+      let e := flatten_for "x" (C "T")
+                 (flatten_for "y" (dot "ys" (V "x"))
+                    (flatten_for "n" (C "N")
+                       (NNRCIf (name_is "n" "A") (bag (V "y")) empty))) in
+      tfor_pretest_fun e = e.
+    Proof. reflexivity. Qed.
+
+    (* TPC-H q03 in small: the test on the customer [c] sits below the test on
+       the order [o] *)
+    Definition pretest_ex_q03_loop : nnrc :=
+      flatten_for "o" (dot "os" (V "c"))
+        (NNRCIf (NNRCBinop OpLt (dot "date" (V "o")) (C "d"))
+                (NNRCIf (field_is "segment" "c" "B") (bag (V "o")) empty)
                 empty).
 
-    Definition pretest_ex_nested_test : nnrc :=
-      NNRCIf (C "k") (pretest_exists "n" (C "N") (C "k"))
-             (NNRCConst (dbool false)).
-
-    Example pretest_nested :
-      pretest_guard pretest_ex_nested
-      = NNRCIf pretest_ex_nested_test pretest_ex_nested empty.
+    Example pretest_q03 :
+      tfor_pretest_fun (flatten_for "c" (C "C") pretest_ex_q03_loop)
+      = flatten_for "c" (C "C")
+          (NNRCIf (field_is "segment" "c" "B") pretest_ex_q03_loop empty).
     Proof. reflexivity. Qed.
 
-    Example pretest_nested_stable :
-      nnrc_pretest_cost
-        (NNRCLet "r" (pretest_guard pretest_ex_nested) (V "r"))
-      = 0.
+    Example pretest_q03_cost :
+      nnrc_pretest_cost (flatten_for "c" (C "C") pretest_ex_q03_loop) = 1
+      /\ nnrc_pretest_cost
+           (tfor_pretest_fun (flatten_for "c" (C "C") pretest_ex_q03_loop)) = 0.
+    Proof. split; reflexivity. Qed.
+
+    (* a condition tested on the way is not tested again *)
+    Example pretest_known :
+      let e := flatten_for "c" (C "C")
+                 (NNRCIf (field_is "segment" "c" "B")
+                         (NNRCLet "a" (C "d") pretest_ex_q03_loop) empty) in
+      tfor_pretest_fun e = e.
     Proof. reflexivity. Qed.
 
   End examples.
