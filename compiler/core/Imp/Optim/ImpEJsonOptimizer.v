@@ -35,6 +35,27 @@ Section ImpEJsonOptimizer.
     reflexivity.
   Qed.
 
+  (* record literals built by concatenation become one object literal *)
+  Definition imp_ejson_rec_literal_optim
+             (q:@imp_ejson foreign_ejson_model foreign_ejson_runtime_op) : imp_ejson :=
+    imp_ejson_block_rewrite
+      (imp_ejson_stmt_expr_rewrite (imp_ejson_expr_map_deep imp_ejson_rec_concat_fuse))
+      q.
+
+  Lemma imp_ejson_rec_literal_optim_correct h (σ : list (string * ejson)) (q:imp_ejson) :
+    imp_ejson_eval_top_on_ejson h σ q =
+    imp_ejson_eval_top_on_ejson h σ (imp_ejson_rec_literal_optim q).
+  Proof.
+    unfold imp_ejson_eval_top_on_ejson, imp_ejson_rec_literal_optim.
+    rewrite <- (imp_ejson_block_rewrite_correct
+                  (imp_ejson_stmt_expr_rewrite (imp_ejson_expr_map_deep imp_ejson_rec_concat_fuse))).
+    - reflexivity.
+    - intros s j.
+      apply imp_ejson_stmt_expr_rewrite_correct.
+      apply imp_ejson_expr_map_deep_correct.
+      apply imp_ejson_rec_concat_fuse_correct.
+  Qed.
+
   Definition imp_ejson_optim_top (q:@imp_ejson foreign_ejson_model foreign_ejson_runtime_op) : imp_ejson :=
     imp_ejson_block_rewrite
       nooptims
