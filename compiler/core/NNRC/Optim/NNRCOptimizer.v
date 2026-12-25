@@ -24,6 +24,7 @@ Require Import Morphisms.
 Require Import Setoid.
 Require Import EquivDec.
 Require Import Program.
+Require Import Lia.
 Require Import Utils.
 Require Import DataSystem.
 Require Import cNNRCSystem.
@@ -32,6 +33,9 @@ Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
+Require Import NNRCGuardLookup.
+Require Import NNRCHoistLookup.
+Require Import NNRCEmptyLookup.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1461,6 +1465,168 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* a flattened loop that keeps the elements whose field equals a value: the
+     loop is over the elements that a lookup finds.
+
+     flatten { if y.s = v then e else {} | y in b }
+     is flatten { e | y in lookup_s(b, v) }.
+
+     y may not be free in v. The equality may be written either way. *)
+  Definition for_lookup_key {fruntime:foreign_runtime} (y:var) (e1 e2:nnrc)
+    : option (string * nnrc) :=
+    match e1 with
+    | NNRCUnop (OpDot s) (NNRCVar x) =>
+      if string_dec x y
+      then if in_dec string_dec y (nnrc_free_vars e2) then None else Some (s, e2)
+      else None
+    | _ => None
+    end.
+
+  Definition tfor_lookup_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCUnop OpFlatten
+        (NNRCFor y b (NNRCIf (NNRCBinop OpEqual e1 e2) e3 (NNRCConst (dcoll nil)))) =>
+      match for_lookup_key y e1 e2 with
+      | Some (s, v) =>
+        NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e3)
+      | None =>
+        match for_lookup_key y e2 e1 with
+        | Some (s, v) =>
+          NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e3)
+        | None => e
+        end
+      end
+    | _ => e
+    end.
+
+  Lemma for_lookup_key_some {fruntime:foreign_runtime} y e1 e2 s v :
+    for_lookup_key y e1 e2 = Some (s, v) ->
+    e1 = NNRCUnop (OpDot s) (NNRCVar y) /\ e2 = v /\ ~ In y (nnrc_free_vars v).
+  Proof.
+    unfold for_lookup_key; intros H.
+    destruct e1 as [ | | | |u e1 | | | | | ]; try discriminate.
+    destruct u; try discriminate.
+    destruct e1; try discriminate.
+    destruct (string_dec v0 y); try discriminate.
+    destruct (in_dec string_dec y (nnrc_free_vars e2)); try discriminate.
+    inversion H; subst; auto.
+  Qed.
+
+  Lemma tfor_lookup_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (tfor_lookup_fun e).
+  Proof.
+    destruct e as [ | | | |u e | | | | | ]; try reflexivity.
+    destruct u; try reflexivity.
+    destruct e as [ | | | | | |y b e | | | ]; try reflexivity.
+    destruct e as [ | | | | | | |t e3 e4 | | ]; try reflexivity.
+    destruct t as [ | | |o e1 e2 | | | | | | ]; try reflexivity.
+    destruct o; try reflexivity.
+    destruct e4 as [ | |d | | | | | | | ]; try reflexivity.
+    destruct d as [ | | | | |l | | | | | ]; try reflexivity.
+    destruct l; try reflexivity.
+    unfold tfor_lookup_fun.
+    destruct (for_lookup_key y e1 e2) as [[s v]| ] eqn:H1.
+    - apply for_lookup_key_some in H1; destruct H1 as [? [? nin]]; subst.
+      apply tnnrc_flatten_for_if_dot_eq_arrow; exact nin.
+    - destruct (for_lookup_key y e2 e1) as [[s v]| ] eqn:H2; try reflexivity.
+      apply for_lookup_key_some in H2; destruct H2 as [? [? nin]]; subst.
+      apply tnnrc_flatten_for_if_eq_dot_arrow; exact nin.
+  Qed.
+
+  Definition tfor_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/lookup" (* name *)
+         "Replace a flattened loop over the elements whose field equals a value by a loop over a lookup" (* description *)
+         "tfor_lookup_fun" (* lemma name *)
+         tfor_lookup_fun (* lemma *).
+
+  Definition tfor_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_lookup_step tfor_lookup_fun_correctness.
+
+  Section tfor_lookup_examples.
+    Context {fruntime:foreign_runtime}.
+
+    Let loop (test:nnrc) : nnrc :=
+      NNRCUnop OpFlatten
+        (NNRCFor "y" (NNRCGetConstant "T")
+           (NNRCIf test (NNRCUnop OpBag (NNRCVar "y")) (NNRCConst (dcoll nil)))).
+    Let looked_up : nnrc :=
+      NNRCUnop OpFlatten
+        (NNRCFor "y"
+           (NNRCBinop (OpBagLookup "a") (NNRCGetConstant "T") (NNRCUnop (OpDot "b") (NNRCVar "x")))
+           (NNRCUnop OpBag (NNRCVar "y"))).
+
+    Example tfor_lookup_fires_dot_eq :
+      tfor_lookup_fun
+        (loop (NNRCBinop OpEqual (NNRCUnop (OpDot "a") (NNRCVar "y"))
+                                 (NNRCUnop (OpDot "b") (NNRCVar "x"))))
+      = looked_up.
+    Proof. reflexivity. Qed.
+
+    Example tfor_lookup_fires_eq_dot :
+      tfor_lookup_fun
+        (loop (NNRCBinop OpEqual (NNRCUnop (OpDot "b") (NNRCVar "x"))
+                                 (NNRCUnop (OpDot "a") (NNRCVar "y"))))
+      = looked_up.
+    Proof. reflexivity. Qed.
+
+    (* the value looked up depends on the element *)
+    Example tfor_lookup_not_free :
+      let e := loop (NNRCBinop OpEqual (NNRCUnop (OpDot "a") (NNRCVar "y"))
+                                       (NNRCUnop (OpDot "b") (NNRCVar "y"))) in
+      tfor_lookup_fun e = e.
+    Proof. reflexivity. Qed.
+
+    (* the size decreases by 4, whatever the subterms *)
+    Example tfor_lookup_size y s b v e :
+      nnrc_size
+        (NNRCUnop OpFlatten
+           (NNRCFor y b
+              (NNRCIf (NNRCBinop OpEqual (NNRCUnop (OpDot s) (NNRCVar y)) v)
+                      e (NNRCConst (dcoll nil)))))
+      = 4 + nnrc_size (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e)).
+    Proof. simpl; lia. Qed.
+  End tfor_lookup_examples.
+
+  (* the same below lets and other guards of the loop, and for the equality of
+     the contents of a field and of a value that can be NULL: see
+     NNRCGuardLookup.v. *)
+  Definition tfor_guard_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/guard lookup" (* name *)
+         "Replace a flattened loop whose body is empty unless a field equals a value, tested below lets and other guards, by a loop over a lookup" (* description *)
+         "tfor_guard_lookup_fun" (* lemma name *)
+         tfor_guard_lookup_fun (* lemma *).
+
+  Definition tfor_guard_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_guard_lookup_step tfor_guard_lookup_fun_correctness.
+
+  (* the same when the value looked up is the content of a value that can be
+     NULL, computed outside of the loop but matched inside of it: the match is
+     moved out of the loop. See NNRCHoistLookup.v. *)
+  Definition tfor_hoist_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "for/hoist lookup" (* name *)
+         "Move an either on a value computed outside of a flattened loop out of the loop, when its content is then the value of a lookup" (* description *)
+         "tfor_hoist_lookup_fun" (* lemma name *)
+         tfor_hoist_lookup_fun (* lemma *).
+
+  Definition tfor_hoist_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_hoist_lookup_step tfor_hoist_lookup_fun_correctness.
+
+  (* a flattened loop with, in its body, a loop over a lookup that is computed
+     outside of it: the result is empty when the lookup is. See
+     NNRCEmptyLookup.v. *)
+  Definition tfor_empty_lookup_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for empty lookup" (* name *)
+         "Test once, before a loop, that a lookup of its body that does not depend on it is not empty" (* description *)
+         "tfor_empty_lookup_fun" (* lemma name *)
+         tfor_empty_lookup_fun (* lemma *).
+
+  Definition tfor_empty_lookup_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_empty_lookup_step tfor_empty_lookup_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1499,6 +1665,10 @@ Section NNRCOptimizer.
           ; teither_tree_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
+          ; tfor_lookup_step
+          ; tfor_guard_lookup_step
+          ; tfor_hoist_lookup_step
+          ; tfor_empty_lookup_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1538,6 +1708,10 @@ Section NNRCOptimizer.
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
+          ; tfor_lookup_step_correct
+          ; tfor_guard_lookup_step_correct
+          ; tfor_hoist_lookup_step_correct
+          ; tfor_empty_lookup_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}
