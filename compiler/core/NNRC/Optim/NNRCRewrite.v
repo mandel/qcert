@@ -2381,6 +2381,52 @@ Section NNRCRewrite.
     split; reflexivity.
   Qed.
 
+  (** Two filters commute, when both tests can be computed on every element.
+      Without this, the second filter is not run on the elements that the
+      first one drops, and does not fail on them. *)
+  Lemma lift_filter_comm {A} (p q:A -> option bool) l :
+    (forall x, In x l -> p x <> None /\ q x <> None) ->
+    olift (lift_filter p) (lift_filter q l) = olift (lift_filter q) (lift_filter p l).
+  Proof.
+    induction l as [|a l IHl]; simpl; trivial.
+    intros H.
+    specialize (IHl (fun x Hx => H x (or_intror Hx))).
+    destruct (H a (or_introl eq_refl)) as [Hp Hq].
+    destruct (p a) as [cp| ] eqn:Ep; [clear Hp|congruence].
+    destruct (q a) as [cq| ] eqn:Eq; [clear Hq|congruence].
+    destruct (lift_filter q l) as [lq| ]; destruct (lift_filter p l) as [lp| ];
+      simpl in IHl; destruct cp; destruct cq; simpl;
+        rewrite ?Ep, ?Eq;
+        revert IHl;
+        repeat match goal with
+               | |- context [lift_filter ?f ?m] => destruct (lift_filter f m)
+               end;
+        intros; congruence.
+  Qed.
+
+  Lemma bag_lookup_comm s c l v w :
+    (forall x, In x l -> lookup_test s v x <> None /\ lookup_test c w x <> None) ->
+    olift (fun l' => bag_lookup s l' v) (bag_lookup c l w)
+    = olift (fun l' => bag_lookup c l' w) (bag_lookup s l v).
+  Proof.
+    exact (lift_filter_comm (lookup_test s v) (lookup_test c w) l).
+  Qed.
+
+  (** Without types two lookups do not commute: here the only element has no
+      field [s], and the lookup on [c] drops it. *)
+  Example bag_lookup_swap_untyped h cenv :
+    let t := NNRCConst (dcoll (drec (("c"%string, dnat 1)::nil)::nil)) in
+    let k := NNRCConst (dnat 0) in
+    @nnrc_eval _ h cenv nil
+       (NNRCBinop (OpBagLookup "s"%string) (NNRCBinop (OpBagLookup "c"%string) t k) k)
+    = Some (dcoll nil)
+    /\ @nnrc_eval _ h cenv nil
+       (NNRCBinop (OpBagLookup "c"%string) (NNRCBinop (OpBagLookup "s"%string) t k) k)
+    = None.
+  Proof.
+    split; reflexivity.
+  Qed.
+
 End NNRCRewrite.
 
 Global Hint Rewrite @sigma_to_if : nnrc_rew.

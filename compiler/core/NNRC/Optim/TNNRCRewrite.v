@@ -2218,6 +2218,76 @@ Section TNNRCRewrite.
       eauto.
   Qed.
 
+  (** The type of a lookup is the one of its collection. *)
+  Lemma type_OpBagLookup_inv s τ₁ τ₂ τ₃ :
+    binary_op_type (OpBagLookup s) τ₁ τ₂ τ₃ ->
+    τ₁ = τ₃ /\ exists κ τr pf, τ₁ = Coll (Rec κ τr pf) /\ tdot τr s = Some τ₂.
+  Proof.
+    intros H; inversion H; subst; split; trivial.
+    eauto.
+  Qed.
+
+  Lemma typed_lookup_test s κ τr pf τ v z :
+    tdot τr s = Some τ ->
+    data_type z (Rec κ τr pf) ->
+    lookup_test s v z <> None.
+  Proof.
+    intros Hs Hz.
+    destruct (typed_record_has_field Hs Hz) as [r [x [? Ex]]]; subst z.
+    simpl; rewrite Ex; simpl; discriminate.
+  Qed.
+
+  (* lookup_s(lookup_c(t, kc), k) ⇒ lookup_c(lookup_s(t, k), kc) *)
+  Lemma tnnrc_bag_lookup_swap_arrow (s c:string) (t k kc:nnrc) :
+    tnnrc_rewrites_to
+      (NNRCBinop (OpBagLookup s) (NNRCBinop (OpBagLookup c) t kc) k)
+      (NNRCBinop (OpBagLookup c) (NNRCBinop (OpBagLookup s) t k) kc).
+  Proof.
+    intros τcenv τenv τout Ht.
+    unfold nnrc_type in Ht; simpl in Ht.
+    inversion Ht; clear Ht; subst.
+    match goal with
+    | H1: binary_op_type (OpBagLookup s) _ _ _,
+      H2: nnrc_core_type _ _ (NNRCBinop _ _ _) _,
+      H3: nnrc_core_type _ _ (nnrc_to_nnrc_base k) _ |- _ =>
+      rename H1 into Os; rename H3 into Tk; inversion H2; clear H2; subst
+    end.
+    match goal with
+    | H1: binary_op_type (OpBagLookup c) _ _ _,
+      H2: nnrc_core_type _ _ (nnrc_to_nnrc_base t) _,
+      H3: nnrc_core_type _ _ (nnrc_to_nnrc_base kc) _ |- _ =>
+      rename H1 into Oc; rename H2 into Tt; rename H3 into Tkc
+    end.
+    destruct (type_OpBagLookup_inv _ _ _ _ Os) as [? [κ [τr [pf [? Hs]]]]]; subst.
+    destruct (type_OpBagLookup_inv _ _ _ _ Oc) as [? _]; subst.
+    split.
+    - unfold nnrc_type; simpl.
+      econstructor; [exact Oc| |exact Tkc].
+      econstructor; [exact Os|exact Tt|exact Tk].
+    - intros cenv env Hcenv Henv.
+      unfold nnrc_eval; simpl.
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Tt)
+        as [dt [Et Dt]].
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Tk)
+        as [v [Ek _]].
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Tkc)
+        as [w [Ekc _]].
+      destruct (data_type_Col_inv Dt) as [l ?]; subst dt.
+      rewrite Et, Ek, Ekc; simpl.
+      assert (Hcomm: olift (fun l' => bag_lookup s l' v) (bag_lookup c l w)
+                     = olift (fun l' => bag_lookup c l' w) (bag_lookup s l v)).
+      { apply bag_lookup_comm; intros x Hx.
+        pose proof (dcoll_coll_in_inv Hx Dt) as Dx.
+        split; [eapply typed_lookup_test; eauto| ].
+        destruct (type_OpBagLookup_inv _ _ _ _ Oc) as [_ [κ' [τr' [pf' [Heq Hc]]]]].
+        apply (f_equal (@proj1_sig _ _)) in Heq.
+        assert (Heq': Rec κ τr pf = Rec κ' τr' pf')
+          by (apply rtype_fequal; simpl in *; congruence).
+        rewrite Heq' in Dx; eapply typed_lookup_test; eauto. }
+      destruct (bag_lookup c l w); destruct (bag_lookup s l v); simpl in *;
+        first [rewrite Hcomm|rewrite <- Hcomm|idtac]; reflexivity.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

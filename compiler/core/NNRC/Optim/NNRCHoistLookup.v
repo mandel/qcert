@@ -104,7 +104,7 @@ Section NNRCHoistLookup.
           match hoist_pick y z (hoist_walk y z nil b) with
           | Some (e0, xr, _, (s, k, b')) =>
             NNRCEither e0
-              z (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) t k) b'))
+              z (NNRCUnop OpFlatten (NNRCFor y (guard_lookup_under s k t) b'))
               xr (NNRCConst (dcoll nil))
           | None => e
           end
@@ -170,7 +170,7 @@ Section NNRCHoistLookup.
       end.
       apply hoist_pick_some in Hp; destruct Hp as [Hin Hw].
       apply hoist_walk_size in Hin; apply guard_walk_size in Hw.
-      right; simpl; lia.
+      right; simpl; rewrite guard_lookup_under_size; simpl; lia.
     Qed.
 
     (** ** Freshness *)
@@ -576,7 +576,8 @@ Section NNRCHoistLookup.
       - apply (tnnrc_flatten_for_hoist_arrow y z xr t b e0 b1); trivial; try tauto; try congruence.
         apply (hoist_fresh_below y); tauto.
       - apply tproper_NNRCEither; try reflexivity.
-        apply tnnrc_flatten_for_guard_lookup_arrow; exact Hw.
+        etransitivity; [apply tnnrc_flatten_for_guard_lookup_arrow; exact Hw| ].
+        apply tnnrc_flatten_for_lookup_under_arrow.
     Qed.
   End typing.
 
@@ -661,6 +662,19 @@ Section NNRCHoistLookup.
       = left_of custkey "hoist$0"
           (orders lookup_orders
              (priority (left_of (column_of "tmap$1" "orders.o_custkey") "teitherL$1" body))).
+    Proof. reflexivity. Qed.
+
+    (* the loop is already over the lookup of a constant, as in TPC-H q10: the
+       key of the customer is looked up below it *)
+    Example tfor_hoist_lookup_under_constant :
+      let priority bag :=
+          NNRCBinop (OpBagLookup "orders.o_orderpriority") bag
+                    (NNRCUnop OpLeft (NNRCConst (dstring "R"))) in
+      tfor_hoist_lookup_fun
+        (orders (priority (NNRCGetConstant "orders")) (left_of custkey "teitherL$2" (test body)))
+      = left_of custkey "hoist$0"
+          (orders (priority lookup_orders)
+             (left_of (column_of "tmap$1" "orders.o_custkey") "teitherL$1" body)).
     Proof. reflexivity. Qed.
 
     (* the loops where a key with a free variable is found without a move are

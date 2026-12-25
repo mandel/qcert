@@ -199,12 +199,25 @@ Section NNRCGuardLookup.
       | _ => None
       end.
 
+    (** The lookup of [k] on the field [s] of [t]. The lookups of a constant
+        that [t] already does stay above it when [k] is not a constant: the
+        collection below them is then indexed once on [s], for the same reason
+        as in [guard_walk]. *)
+    Fixpoint guard_lookup_under (s:string) (k:nnrc) (t:nnrc) : nnrc :=
+      match t with
+      | NNRCBinop (OpBagLookup c) t' kc =>
+        if guard_closed kc && negb (guard_closed k)
+        then NNRCBinop (OpBagLookup c) (guard_lookup_under s k t') kc
+        else NNRCBinop (OpBagLookup s) t k
+      | _ => NNRCBinop (OpBagLookup s) t k
+      end.
+
     Definition tfor_guard_lookup_fun (e:nnrc) : nnrc :=
       match e with
       | NNRCUnop OpFlatten (NNRCFor y b e1) =>
         match guard_walk y nil nil e1 with
         | Some (s, k, e1') =>
-          NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b k) e1')
+          NNRCUnop OpFlatten (NNRCFor y (guard_lookup_under s k b) e1')
         | None => e
         end
       | _ => e
@@ -288,6 +301,15 @@ Section NNRCGuardLookup.
 
     (** The rewrite decreases the size whenever it applies, so that the
         optimizer keeps it. *)
+    Lemma guard_lookup_under_size s k t :
+      nnrc_size (guard_lookup_under s k t) = nnrc_size (NNRCBinop (OpBagLookup s) t k).
+    Proof.
+      induction t; try reflexivity.
+      destruct b; try reflexivity.
+      simpl; destruct (guard_closed t2 && negb (guard_closed k)); try reflexivity.
+      simpl in *; rewrite IHt1; lia.
+    Qed.
+
     Lemma tfor_guard_lookup_fun_size e :
       tfor_guard_lookup_fun e = e \/ nnrc_size (tfor_guard_lookup_fun e) < nnrc_size e.
     Proof.
@@ -296,7 +318,8 @@ Section NNRCGuardLookup.
       destruct e; auto.
       unfold tfor_guard_lookup_fun.
       destruct (guard_walk v nil nil e2) as [[[s k] b']| ] eqn:Hw; auto.
-      right; apply guard_walk_size in Hw; simpl; lia.
+      right; apply guard_walk_size in Hw; simpl.
+      rewrite guard_lookup_under_size; simpl; lia.
     Qed.
 
     (** ** Evaluation *)
@@ -976,6 +999,27 @@ Section NNRCGuardLookup.
         + rewrite Hfalse by exact Hc; reflexivity.
     Qed.
 
+    Lemma tnnrc_guard_lookup_under_arrow s k t :
+      tnnrc_rewrites_to (NNRCBinop (OpBagLookup s) t k) (guard_lookup_under s k t).
+    Proof.
+      induction t; try reflexivity.
+      destruct b; try reflexivity.
+      simpl; destruct (guard_closed t2 && negb (guard_closed k)); try reflexivity.
+      etransitivity; [apply tnnrc_bag_lookup_swap_arrow| ].
+      apply tproper_NNRCBinop; [reflexivity|exact IHt1|reflexivity].
+    Qed.
+
+    (* the same below the flatten and the loop *)
+    Lemma tnnrc_flatten_for_lookup_under_arrow (y:var) s k t e :
+      tnnrc_rewrites_to
+        (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) t k) e))
+        (NNRCUnop OpFlatten (NNRCFor y (guard_lookup_under s k t) e)).
+    Proof.
+      apply tproper_NNRCUnop; [reflexivity| ].
+      apply tproper_NNRCFor; [reflexivity| |reflexivity].
+      apply tnnrc_guard_lookup_under_arrow.
+    Qed.
+
     Lemma tfor_guard_lookup_fun_correctness (e:nnrc) :
       tnnrc_rewrites_to e (tfor_guard_lookup_fun e).
     Proof.
@@ -984,7 +1028,8 @@ Section NNRCGuardLookup.
       destruct e as [ | | | | | |y b e | | | ]; try reflexivity.
       unfold tfor_guard_lookup_fun.
       destruct (guard_walk y nil nil e) as [[[s k] e']| ] eqn:Hw; try reflexivity.
-      apply tnnrc_flatten_for_guard_lookup_arrow; exact Hw.
+      etransitivity; [apply tnnrc_flatten_for_guard_lookup_arrow; exact Hw| ].
+      apply tnnrc_flatten_for_lookup_under_arrow.
     Qed.
   End typing.
 
@@ -1191,6 +1236,53 @@ Section NNRCGuardLookup.
              (NNRCBinop (OpBagLookup "lineitem.l_returnflag") (NNRCGetConstant "lineitem")
                         (NNRCUnop OpLeft (NNRCConst (dstring "R"))))
              (flag (status result))).
+    Proof. reflexivity. Qed.
+
+    Let over (bag body:nnrc) : nnrc := NNRCUnop OpFlatten (NNRCFor "y" bag body).
+    Let lookup (s:string) (bag key:nnrc) : nnrc :=
+      NNRCBinop (OpBagLookup s) bag (NNRCUnop OpLeft key).
+    Let table : nnrc := NNRCGetConstant "lineitem".
+    Let constant (c:string) : nnrc := NNRCConst (dstring c).
+
+    (* the loop is already over the lookup of a constant: the join key is
+       looked up below it *)
+    Example tfor_guard_lookup_under_constant :
+      tfor_guard_lookup_fun
+        (over (lookup "lineitem.l_returnflag" table (constant "R")) (order_is result))
+      = over (lookup "lineitem.l_returnflag"
+                     (lookup "lineitem.l_orderkey" table (NNRCVar "key")) (constant "R"))
+             (order result).
+    Proof. reflexivity. Qed.
+
+    (* two constants, as in TPC-H q17: below both *)
+    Example tfor_guard_lookup_under_two_constants :
+      tfor_guard_lookup_fun
+        (over (lookup "lineitem.l_linestatus"
+                      (lookup "lineitem.l_returnflag" table (constant "R")) (constant "F"))
+              (order_is result))
+      = over (lookup "lineitem.l_linestatus"
+                     (lookup "lineitem.l_returnflag"
+                             (lookup "lineitem.l_orderkey" table (NNRCVar "key"))
+                             (constant "R")) (constant "F"))
+             (order result).
+    Proof. reflexivity. Qed.
+
+    (* the lookup of another join key: above it *)
+    Example tfor_guard_lookup_over_key :
+      tfor_guard_lookup_fun
+        (over (lookup "lineitem.l_partkey" table (NNRCVar "part")) (order_is result))
+      = over (lookup "lineitem.l_orderkey"
+                     (lookup "lineitem.l_partkey" table (NNRCVar "part")) (NNRCVar "key"))
+             (order result).
+    Proof. reflexivity. Qed.
+
+    (* the second lookup is also the one of a constant: above the first one *)
+    Example tfor_guard_lookup_constant_over_constant :
+      tfor_guard_lookup_fun
+        (over (lookup "lineitem.l_linestatus" table (constant "F")) (flag_is "R" result))
+      = over (lookup "lineitem.l_returnflag"
+                     (lookup "lineitem.l_linestatus" table (constant "F")) (constant "R"))
+             (flag result).
     Proof. reflexivity. Qed.
   End examples.
 
