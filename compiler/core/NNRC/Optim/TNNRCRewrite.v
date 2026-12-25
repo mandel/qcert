@@ -682,6 +682,130 @@ Section TNNRCRewrite.
       repeat (econstructor; eauto 2).
     Qed.
 
+  (** Replacing [p] by [p'] keeps the type, where [p'] has the types of [p]. *)
+  Lemma nnrc_replace_type p p' avoid e :
+    incl (nnrc_free_vars p) avoid -> incl (nnrc_free_vars p') avoid ->
+    forall τcenv τenv τ,
+      (forall τ', nnrc_type τcenv τenv p τ' -> nnrc_type τcenv τenv p' τ') ->
+      nnrc_type τcenv τenv e τ ->
+      nnrc_type τcenv τenv (nnrc_replace p p' avoid e) τ.
+  Proof.
+    intros Hp Hp' τcenv τenv τ Hsub Ht; revert τenv τ Hsub Ht.
+    assert (Hext: forall x t τenv, ~ In x avoid ->
+                    (forall τ', nnrc_type τcenv τenv p τ' -> nnrc_type τcenv τenv p' τ') ->
+                    (forall τ', nnrc_type τcenv ((x,t)::τenv) p τ' -> nnrc_type τcenv ((x,t)::τenv) p' τ')).
+    { intros x t τenv nin Hsub τ' Hty.
+      pose proof (@nnrc_type_remove_free_env _ τcenv nil x t τenv p τ') as R1.
+      pose proof (@nnrc_type_remove_free_env _ τcenv nil x t τenv p' τ') as R2.
+      simpl in R1, R2.
+      apply R2; [intro; apply nin; apply Hp'; trivial| ].
+      apply Hsub.
+      apply R1; [intro; apply nin; apply Hp; trivial|trivial]. }
+    induction e; intros τenv τ Hsub Ht; unfold nnrc_replace; fold nnrc_replace;
+      match goal with
+      | |- context [nnrc_eqdec ?a p] => destruct (nnrc_eqdec a p) as [eqq|neqq]
+      end; try exact Ht; try (apply Hsub; rewrite <- eqq; exact Ht).
+    all: unfold nnrc_type in Ht |- *; simpl in Ht |- *; try (inversion Ht; subst).
+    - econstructor; [eassumption|apply IHe1; assumption|apply IHe2; assumption].
+    - destruct u; try (econstructor; [eassumption|apply IHe; assumption]).
+      destruct (nnrc_eqdec e p); [exact Ht| ].
+      econstructor; [eassumption|apply IHe; assumption].
+    - econstructor; [apply IHe1; eassumption| ].
+      destruct (in_dec string_dec v avoid); [assumption| ].
+      apply IHe2; [apply Hext; assumption|assumption].
+    - econstructor; [apply IHe1; eassumption| ].
+      destruct (in_dec string_dec v avoid); [assumption| ].
+      apply IHe2; [apply Hext; assumption|assumption].
+    - econstructor; [apply IHe1; assumption|apply IHe2; assumption|apply IHe3; assumption].
+    - econstructor; [apply IHe1; eassumption| | ].
+      + destruct (in_dec string_dec v avoid); [assumption| ].
+        apply IHe2; [apply Hext; assumption|assumption].
+      + destruct (in_dec string_dec v0 avoid); [assumption| ].
+        apply IHe3; [apply Hext; assumption|assumption].
+  Qed.
+
+  (** A field path has at most one type in a given context. *)
+  Lemma nnrc_dot_path_type_unique p v τcenv τenv τ1 τ2 :
+    nnrc_dot_path_root p = Some v ->
+    nnrc_type τcenv τenv p τ1 -> nnrc_type τcenv τenv p τ2 -> τ1 = τ2.
+  Proof.
+    revert v τ1 τ2; induction p; simpl; intros w τ1 τ2 Hr H1 H2; try discriminate.
+    destruct u; try discriminate.
+    unfold nnrc_type in H1, H2; simpl in H1, H2; inversion H1; subst; inversion H2; subst.
+    match goal with
+    | A : unary_op_type (OpDot _) _ τ1, B : unary_op_type (OpDot _) _ τ2 |- _ =>
+      inversion A; subst; inversion B; subst
+    end.
+    assert (E: Rec k τ' pf = Rec k0 τ'0 pf0).
+    { destruct p; try discriminate; [ | exact (IHp w _ _ Hr H6 H8)].
+      simpl in H6, H8.
+      inversion H6; subst; inversion H8; subst.
+      congruence. }
+    apply Rec_inv in E; subst; congruence.
+  Qed.
+
+  Lemma teither_scrutinee_left_arrow p v xl el xr er :
+    nnrc_dot_path_root p = Some v -> v <> xl ->
+    tnnrc_rewrites_to (NNRCEither p xl el xr er)
+                      (NNRCEither p xl (nnrc_replace p (NNRCUnop OpLeft (NNRCVar xl)) (v::xl::nil) el) xr er).
+  Proof.
+    intros Hroot Hneq.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply (either_scrutinee_left p v); trivial.
+    - intros τcenv τenv τout Ht.
+      pose proof (nnrc_dot_path_root_free_vars p v Hroot) as Hfv.
+      pose proof (nnrc_dot_path_root_to_base p v Hroot) as Hbase.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor; try eassumption.
+      apply (@nnrc_replace_type p (NNRCUnop OpLeft (NNRCVar xl)) (v::xl::nil) el).
+      + rewrite Hfv; intros z [zz|[]]; subst; simpl; auto.
+      + intros z [zz|[]]; subst; simpl; auto.
+      + intros τ' Hty.
+        pose proof (@nnrc_type_remove_free_env _ τcenv nil xl τl τenv p τ') as R.
+        simpl in R; apply R in Hty; [ |rewrite Hfv; simpl; intuition].
+        assert (E: τ' = Either τl τr).
+        { apply (nnrc_dot_path_type_unique p v τcenv τenv); trivial. }
+        subst τ'.
+        unfold nnrc_type; simpl.
+        econstructor; [apply type_OpLeft| ].
+        constructor; simpl.
+        match goal with
+        | |- context [if ?c then _ else _] => destruct c as [?|nn]; [reflexivity|elim nn; reflexivity]
+        end.
+      + assumption.
+  Qed.
+
+  Lemma teither_scrutinee_right_arrow p v xl el xr er :
+    nnrc_dot_path_root p = Some v -> v <> xr ->
+    tnnrc_rewrites_to (NNRCEither p xl el xr er)
+                      (NNRCEither p xl el xr (nnrc_replace p (NNRCUnop OpRight (NNRCVar xr)) (v::xr::nil) er)).
+  Proof.
+    intros Hroot Hneq.
+    apply nnrc_rewrites_typed_with_untyped.
+    - apply (either_scrutinee_right p v); trivial.
+    - intros τcenv τenv τout Ht.
+      pose proof (nnrc_dot_path_root_free_vars p v Hroot) as Hfv.
+      pose proof (nnrc_dot_path_root_to_base p v Hroot) as Hbase.
+      unfold nnrc_type in Ht |- *; simpl in Ht |- *; inversion Ht; subst.
+      econstructor; try eassumption.
+      apply (@nnrc_replace_type p (NNRCUnop OpRight (NNRCVar xr)) (v::xr::nil) er).
+      + rewrite Hfv; intros z [zz|[]]; subst; simpl; auto.
+      + intros z [zz|[]]; subst; simpl; auto.
+      + intros τ' Hty.
+        pose proof (@nnrc_type_remove_free_env _ τcenv nil xr τr τenv p τ') as R.
+        simpl in R; apply R in Hty; [ |rewrite Hfv; simpl; intuition].
+        assert (E: τ' = Either τl τr).
+        { apply (nnrc_dot_path_type_unique p v τcenv τenv); trivial. }
+        subst τ'.
+        unfold nnrc_type; simpl.
+        econstructor; [apply type_OpRight| ].
+        constructor; simpl.
+        match goal with
+        | |- context [if ?c then _ else _] => destruct c as [?|nn]; [reflexivity|elim nn; reflexivity]
+        end.
+      + assumption.
+  Qed.
+
   Lemma tnnrcunop_over_if_arrow op e1 e2 e3:
     tnnrc_rewrites_to
       (NNRCUnop op (NNRCIf e1 e2 e3))

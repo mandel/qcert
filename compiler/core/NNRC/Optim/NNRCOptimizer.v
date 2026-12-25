@@ -1461,6 +1461,113 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  (* either on a field path: in the branches, the path is a known left or right value.
+
+     either x.a (xl → el) (xr → er): in el, x.a is left xl, and in er it is
+     right xr. Replacing it there lets the eithers that el and er make on the
+     same path be resolved. The replacement stops under a binder of x, xl or xr,
+     and keeps a record field whose value is the path itself. *)
+  Definition teither_scrutinee_fun {fruntime:foreign_runtime} (e:nnrc) :=
+    match e with
+    | NNRCEither p xl el xr er =>
+      match nnrc_dot_path_root p with
+      | Some v =>
+        NNRCEither p
+                   xl (if string_dec v xl then el
+                       else nnrc_replace p (NNRCUnop OpLeft (NNRCVar xl)) (v::xl::nil) el)
+                   xr (if string_dec v xr then er
+                       else nnrc_replace p (NNRCUnop OpRight (NNRCVar xr)) (v::xr::nil) er)
+      | None => e
+      end
+    | _ => e
+    end.
+
+  Lemma teither_scrutinee_fun_correctness {model:basic_model} (e:nnrc) :
+    tnnrc_rewrites_to e (teither_scrutinee_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (nnrc_dot_path_root e1) as [w| ] eqn:Hroot; try reflexivity.
+    destruct (string_dec w v) as [? | nl]; destruct (string_dec w v0) as [? | nr].
+    - reflexivity.
+    - apply (teither_scrutinee_right_arrow e1 w); trivial.
+    - apply (teither_scrutinee_left_arrow e1 w); trivial.
+    - eapply tnnrc_rewrites_to_trans.
+      + apply (teither_scrutinee_left_arrow e1 w); trivial.
+      + apply (teither_scrutinee_right_arrow e1 w); trivial.
+  Qed.
+
+  Lemma teither_scrutinee_fun_untyped_correctness {fruntime:foreign_runtime} (e:nnrc) :
+    nnrc_eq e (teither_scrutinee_fun e).
+  Proof.
+    destruct e; try reflexivity; simpl.
+    destruct (nnrc_dot_path_root e1) as [w| ] eqn:Hroot; try reflexivity.
+    destruct (string_dec w v) as [? | nl]; destruct (string_dec w v0) as [? | nr].
+    - reflexivity.
+    - apply (either_scrutinee_right e1 w); trivial.
+    - apply (either_scrutinee_left e1 w); trivial.
+    - etransitivity.
+      + apply (either_scrutinee_left e1 w); trivial.
+      + apply (either_scrutinee_right e1 w); trivial.
+  Qed.
+
+  (* Examples of teither_scrutinee_fun, by computation. *)
+
+  (* A record field that is only a copy of the path is left alone. *)
+  Example teither_scrutinee_example_rec_copy {fruntime:foreign_runtime} :
+    let xa := NNRCUnop (OpDot "a") (NNRCVar "x") in
+    let e :=
+        NNRCEither xa
+                   "l" (NNRCUnop OpBag (NNRCUnop (OpRec "a") xa))
+                   "r" (NNRCConst (dcoll nil)) in
+    teither_scrutinee_fun e = e.
+  Proof. vm_compute. reflexivity. Qed.
+
+  (* A nested scrutinee is rewritten, the record field next to it is not. *)
+  Example teither_scrutinee_example_nested {fruntime:foreign_runtime} :
+    let xa := NNRCUnop (OpDot "a") (NNRCVar "x") in
+    let inner (s:nnrc) :=
+        NNRCEither s
+                   "l2" (NNRCUnop OpBag
+                           (NNRCBinop OpRecConcat
+                                      (NNRCUnop (OpRec "a") xa)
+                                      (NNRCUnop (OpRec "b") (NNRCVar "l2"))))
+                   "r2" (NNRCConst (dcoll nil)) in
+    teither_scrutinee_fun
+      (NNRCEither xa "l" (inner xa) "r" (NNRCConst (dcoll nil)))
+    = NNRCEither xa "l" (inner (NNRCUnop OpLeft (NNRCVar "l"))) "r" (NNRCConst (dcoll nil)).
+  Proof. vm_compute. reflexivity. Qed.
+
+  (* An operand of a comparison is rewritten. *)
+  Example teither_scrutinee_example_equal {fruntime:foreign_runtime} :
+    let xa := NNRCUnop (OpDot "a") (NNRCVar "x") in
+    let body (s:nnrc) :=
+        NNRCIf (NNRCBinop OpEqual s (NNRCVar "y"))
+               (NNRCUnop OpBag (NNRCUnop (OpRec "a") xa))
+               (NNRCConst (dcoll nil)) in
+    teither_scrutinee_fun
+      (NNRCEither xa "l" (body xa) "r" (NNRCConst (dcoll nil)))
+    = NNRCEither xa "l" (body (NNRCUnop OpLeft (NNRCVar "l"))) "r" (NNRCConst (dcoll nil)).
+  Proof. vm_compute. reflexivity. Qed.
+
+  (* A path deeper in a record field is still rewritten. *)
+  Example teither_scrutinee_example_rec_deeper {fruntime:foreign_runtime} :
+    let xa := NNRCUnop (OpDot "a") (NNRCVar "x") in
+    let body (s:nnrc) := NNRCUnop (OpRec "s") (NNRCUnop OpBag s) in
+    teither_scrutinee_fun
+      (NNRCEither xa "l" (body xa) "r" (NNRCConst (dcoll nil)))
+    = NNRCEither xa "l" (body (NNRCUnop OpLeft (NNRCVar "l"))) "r" (NNRCConst (dcoll nil)).
+  Proof. vm_compute. reflexivity. Qed.
+
+  Definition teither_scrutinee_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "either/scrutinee" (* name *)
+         "In the branches of an either on a field path, replace the path by the left or right value it is known to be" (* description *)
+         "teither_scrutinee_fun" (* lemma name *)
+         teither_scrutinee_fun (* lemma *).
+
+  Definition teither_scrutinee_step_correct {model:basic_model}
+    := mkOptimizerStepModel teither_scrutinee_step teither_scrutinee_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1494,6 +1601,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step
           ; tcount_over_flat_for_either_if_nil_step
           ; tcount_over_flat_for_either_either_nil_step
+          ; teither_scrutinee_step
           ; tif_tree_step
           ; tlet_rec_fields_step
           ; teither_tree_step
@@ -1533,6 +1641,7 @@ Section NNRCOptimizer.
           ; tproject_over_either_step_correct
           ; tcount_over_flat_for_either_if_nil_step_correct
           ; tcount_over_flat_for_either_either_nil_step_correct
+          ; teither_scrutinee_step_correct
           ; tif_tree_step_correct
           ; tlet_rec_fields_step_correct
           ; teither_tree_step_correct
