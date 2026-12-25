@@ -208,6 +208,7 @@ MODULES = \
 	NNRC/NNRCTypes \
 	NNRC/NNRCSystem \
 	NNRC/Optim/NNRCRewriteUtil \
+	NNRC/Optim/NNRCShare \
 	NNRC/Optim/NNRCRewrite \
 	NNRC/Optim/TNNRCRewrite \
 	NNRC/Optim/NNRCOptimizer \
