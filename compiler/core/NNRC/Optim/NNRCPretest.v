@@ -95,6 +95,10 @@ Section NNRCPretest.
           | Some w, None => Some w
           | None, r => r
           end
+        else if pretest_empty b1
+        (* the negation of [c] is not tested: a weaker condition is still
+           necessary *)
+        then pretest_walk dep b2
         else None
       | NNRCLet x e b1 =>
         if pretest_indep dep e
@@ -106,6 +110,12 @@ Section NNRCPretest.
           then lift (fun p => NNRCEither e xl p xr (NNRCConst (dbool false)))
                     (pretest_walk (remove string_dec xl dep) b1)
           else pretest_walk (xl::dep) b1
+        else if pretest_empty b1
+        then
+          if pretest_indep dep e
+          then lift (fun p => NNRCEither e xl (NNRCConst (dbool false)) xr p)
+                    (pretest_walk (remove string_dec xr dep) b2)
+          else pretest_walk (xr::dep) b2
         else None
       | NNRCUnop OpFlatten (NNRCFor m s b1) =>
         if pretest_indep dep s
@@ -156,6 +166,8 @@ Section NNRCPretest.
       | NNRCIf c b1 b2 =>
         if pretest_empty b2
         then NNRCIf c (pretest_place scope (c::known) b1) b2
+        else if pretest_empty b1
+        then NNRCIf c b1 (pretest_place scope known b2)
         else b
       | NNRCLet x e b1 =>
         NNRCLet x e (pretest_place (x::scope) (pretest_forget x known) b1)
@@ -164,6 +176,9 @@ Section NNRCPretest.
         then NNRCEither e xl
                         (pretest_place (xl::scope) (pretest_forget xl known) b1)
                         xr b2
+        else if pretest_empty b1
+        then NNRCEither e xl b1 xr
+                        (pretest_place (xr::scope) (pretest_forget xr known) b2)
         else b
       | NNRCUnop OpFlatten (NNRCFor m s b1) =>
         match pretest_walk (m::nil) b1 with
@@ -207,6 +222,21 @@ Section NNRCPretest.
   Section idempotence.
     Context {fruntime:foreign_runtime}.
 
+    Lemma pretest_empty_place scope known b :
+      pretest_empty (pretest_place scope known b) = pretest_empty b.
+    Proof.
+      destruct b; try reflexivity; simpl.
+      - destruct u; try reflexivity.
+        destruct b; try reflexivity.
+        destruct (pretest_walk (v :: nil) b2); trivial.
+        match goal with |- context [if ?t then _ else _] => destruct t end;
+          reflexivity.
+      - destruct (pretest_empty b3); [reflexivity| ].
+        destruct (pretest_empty b2); reflexivity.
+      - destruct (pretest_empty b3); [reflexivity| ].
+        destruct (pretest_empty b2); reflexivity.
+    Qed.
+
     Lemma pretest_place_idempotent scope known b :
       pretest_place scope known (pretest_place scope known b)
       = pretest_place scope known b.
@@ -227,11 +257,17 @@ Section NNRCPretest.
         + simpl; rewrite wk; reflexivity.
       - simpl; rewrite IHb2; reflexivity.
       - simpl.
-        case_eq (pretest_empty b3); intros emp; simpl; rewrite emp; trivial.
-        rewrite IHb2; reflexivity.
+        case_eq (pretest_empty b3); intros emp.
+        + simpl; rewrite emp, IHb2; reflexivity.
+        + case_eq (pretest_empty b2); intros emp2; simpl.
+          * rewrite pretest_empty_place, emp, emp2, IHb3; reflexivity.
+          * rewrite emp, emp2; reflexivity.
       - simpl.
-        case_eq (pretest_empty b3); intros emp; simpl; rewrite emp; trivial.
-        rewrite IHb2; reflexivity.
+        case_eq (pretest_empty b3); intros emp.
+        + simpl; rewrite emp, IHb2; reflexivity.
+        + case_eq (pretest_empty b2); intros emp2; simpl.
+          * rewrite pretest_empty_place, emp, emp2, IHb3; reflexivity.
+          * rewrite emp, emp2; reflexivity.
     Qed.
 
     Lemma tfor_pretest_fun_idempotent e :
@@ -705,6 +741,7 @@ Section NNRCPretest.
       - (* if *)
         split; [|exact I].
         destruct IHb2 as [IHb _].
+        destruct IHb3 as [IHb' _].
         intros dep p τi τo τ wk agt ty.
         rename b1 into c, b2 into b, b3 into b'.
         simpl in ty; invcs ty.
@@ -714,7 +751,23 @@ Section NNRCPretest.
           rename Hc into tyc, Hb into tyb
         end.
         simpl in wk.
-        case_eq (pretest_empty b'); intros emp; rewrite emp in wk; try discriminate.
+        case_eq (pretest_empty b'); intros emp; rewrite emp in wk.
+        2: {
+          (* the first branch is the empty one *)
+          case_eq (pretest_empty b); intros emp1; rewrite emp1 in wk;
+            try discriminate wk.
+          apply pretest_empty_eq in emp1; subst b.
+          match goal with
+          | [Hb':nnrc_core_type _ _ (nnrc_to_nnrc_base b') _ |- _] =>
+            destruct (IHb' _ _ _ _ _ wk agt Hb') as [tyq evq]
+          end.
+          split; trivial.
+          intros cenv σi σo bc bi bo ag ev.
+          destruct (pretest_eval_bool _ _ _ _ bc bi tyc) as [bb evc].
+          simpl; rewrite evc.
+          destruct bb; trivial.
+          apply (evq cenv σi σo); trivial.
+        }
         apply pretest_empty_eq in emp; subst b'.
         (* the body is empty if it is when the condition holds *)
         assert (branch:forall cenv σi,
@@ -755,6 +808,7 @@ Section NNRCPretest.
       - (* either *)
         split; [|exact I].
         destruct IHb2 as [IHb _].
+        destruct IHb3 as [IHb' _].
         intros dep p τi τo τ wk agt ty.
         rename b1 into e, b2 into b, b3 into b', v into xl, v0 into xr.
         simpl in ty; invcs ty.
@@ -764,7 +818,48 @@ Section NNRCPretest.
           rename He into tye, Hb into tyb, l into τl, r into τr
         end.
         simpl in wk.
-        case_eq (pretest_empty b'); intros emp; rewrite emp in wk; try discriminate.
+        case_eq (pretest_empty b'); intros emp; rewrite emp in wk.
+        2: {
+          (* the first branch is the empty one *)
+          case_eq (pretest_empty b); intros emp1; rewrite emp1 in wk;
+            try discriminate wk.
+          apply pretest_empty_eq in emp1; subst b.
+          match goal with
+          | [Hb':nnrc_core_type _ _ (nnrc_to_nnrc_base b') _ |- _] =>
+            rename Hb' into tyb'
+          end.
+          case_eq (pretest_indep dep e); intros ind; rewrite ind in wk.
+          + apply some_lift in wk.
+            destruct wk as [q wk ?]; subst p.
+            destruct (IHb' _ _ _ ((xr,τr)::τo) _ wk (pretest_agree_remove _ _ _ _ _ agt) tyb')
+              as [tyq evq].
+            pose proof (pretest_indep_type _ _ _ _ _ ind agt tye) as tyeo.
+            split.
+            * simpl; econstructor; eauto.
+              apply type_cNNRCConst; simpl; repeat constructor.
+            * intros cenv σi σo bc bi bo ag ev.
+              destruct (pretest_eval_typed _ _ _ _ _ bc bi tye) as [d [eve dt]].
+              assert (eveo:=eve).
+              rewrite (pretest_indep_eval _ _ _ _ _ ind ag) in eveo.
+              simpl in ev |- *.
+              rewrite eveo in ev. rewrite eve.
+              apply data_type_Either_inv in dt.
+              destruct dt as [[dl [? dtl]]|[dr [? dtr]]]; subst; trivial.
+              apply (evq cenv ((xr,dr)::σi) ((xr,dr)::σo)); trivial.
+              -- apply pretest_bindings_cons; trivial.
+              -- apply pretest_bindings_cons; trivial.
+              -- apply pretest_agree_remove; trivial.
+          + destruct (IHb' _ _ _ τo _ wk (pretest_agree_add _ _ _ _ _ agt) tyb') as [tyq evq].
+            split; trivial.
+            intros cenv σi σo bc bi bo ag ev.
+            destruct (pretest_eval_typed _ _ _ _ _ bc bi tye) as [d [eve dt]].
+            simpl; rewrite eve.
+            apply data_type_Either_inv in dt.
+            destruct dt as [[dl [? dtl]]|[dr [? dtr]]]; subst; trivial.
+            apply (evq cenv ((xr,dr)::σi) σo); trivial.
+            * apply pretest_bindings_cons; trivial.
+            * apply pretest_agree_add; trivial.
+        }
         apply pretest_empty_eq in emp; subst b'.
         case_eq (pretest_indep dep e); intros ind; rewrite ind in wk.
         + apply some_lift in wk.
@@ -880,12 +975,17 @@ Section NNRCPretest.
       - simpl.
         apply tproper_NNRCLet; [reflexivity|reflexivity|apply IHb2].
       - simpl.
-        destruct (pretest_empty b3); [|reflexivity].
-        apply tproper_NNRCIf; [reflexivity|apply IHb2|reflexivity].
+        destruct (pretest_empty b3).
+        + apply tproper_NNRCIf; [reflexivity|apply IHb2|reflexivity].
+        + destruct (pretest_empty b2); [|reflexivity].
+          apply tproper_NNRCIf; [reflexivity|reflexivity|apply IHb3].
       - simpl.
-        destruct (pretest_empty b3); [|reflexivity].
-        apply tproper_NNRCEither;
-          [reflexivity|reflexivity|apply IHb2|reflexivity|reflexivity].
+        destruct (pretest_empty b3).
+        + apply tproper_NNRCEither;
+            [reflexivity|reflexivity|apply IHb2|reflexivity|reflexivity].
+        + destruct (pretest_empty b2); [|reflexivity].
+          apply tproper_NNRCEither;
+            [reflexivity|reflexivity|reflexivity|reflexivity|apply IHb3].
     Qed.
 
     Lemma tfor_pretest_fun_correctness (e:nnrc) :
@@ -965,6 +1065,44 @@ Section NNRCPretest.
       pretest_guard e = e.
     Proof. reflexivity. Qed.
 
+    (* the empty bag in the first branch of a test: its condition is not
+       tested, the test below it is *)
+    Example pretest_below_if_empty_first :
+      let e := flatten_for "x" (C "T")
+                 (NNRCIf (V "x") empty
+                         (NNRCIf (V "k") (bag (V "x")) empty)) in
+      pretest_guard e = NNRCIf (V "k") e empty.
+    Proof. reflexivity. Qed.
+
+    (* the empty bag in the left branch of a dependent null test *)
+    Example pretest_below_either_empty_first :
+      let e := flatten_for "x" (C "T")
+                 (NNRCEither (dot "a" (V "x"))
+                             "w" empty
+                             "z" (NNRCIf (V "k") (bag (V "z")) empty)) in
+      pretest_guard e = NNRCIf (V "k") e empty.
+    Proof. reflexivity. Qed.
+
+    (* the same for an independent null test, which is kept in the condition *)
+    Example pretest_independent_either_empty_first :
+      let e := flatten_for "x" (C "T")
+                 (NNRCEither (C "o")
+                             "w" empty
+                             "z" (NNRCIf (V "z") (bag (V "x")) empty)) in
+      pretest_guard e
+      = NNRCIf (NNRCEither (C "o")
+                           "w" (NNRCConst (dbool false))
+                           "z" (V "z"))
+               e empty.
+    Proof. reflexivity. Qed.
+
+    (* the negation of an independent condition is not tested *)
+    Example pretest_if_empty_first_no_test :
+      let e := flatten_for "x" (C "T")
+                 (NNRCIf (V "k") empty (bag (V "x"))) in
+      pretest_guard e = e.
+    Proof. reflexivity. Qed.
+
     (** *** The step *)
 
     (* TPC-H q07 in small: the nations [n] depend on [k], the [m] on [y] *)
@@ -998,6 +1136,16 @@ Section NNRCPretest.
       tfor_pretest_fun (tfor_pretest_fun pretest_ex_q07)
       = tfor_pretest_fun pretest_ex_q07.
     Proof. reflexivity. Qed.
+
+    (* the same below the other branch of the null test *)
+    Example pretest_q07_empty_first :
+      let e l := flatten_for "x" (C "T")
+                   (NNRCEither (dot "k" (V "x")) "w" empty "k" l) in
+      tfor_pretest_fun (e pretest_ex_q07_loop)
+      = e (NNRCIf pretest_ex_q07_test pretest_ex_q07_loop empty)
+      /\ tfor_pretest_fun (tfor_pretest_fun (e pretest_ex_q07_loop))
+         = tfor_pretest_fun (e pretest_ex_q07_loop).
+    Proof. split; reflexivity. Qed.
 
     (* the existence test is itself a loop, which the step leaves alone *)
     Example pretest_q07_test_stable :
