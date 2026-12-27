@@ -40,7 +40,9 @@ which it is indexed.  Every expected result comes from the Rocq operator.
 `distinct` and `groupBy` use a table of keys instead of comparing all pairs; the
 cases labelled `large` give them bags of a few hundred elements with many
 duplicates.  The runtime keeps the version without table or index of these four
-operators (`bagLookupFilter`, `containsScan`, `distinctScan`, `groupByScan`), and
+operators (`bagLookupFilter`, `containsScan`, `distinctScan`, `groupByScan`).  It
+also keeps `groupSumScan`, which builds the groups before summing them, next to
+`groupSum`, which sums in one pass.
 `check.js` also requires the same result from both, in the same order.
 
 The operators on periods are not covered.
