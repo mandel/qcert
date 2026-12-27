@@ -29,6 +29,8 @@ Require Import Operators.
 Require Import TUtil.
 Require Import TData.
 Require Import TSortBy.
+Require Import GroupBy.
+Require Import TGroupBy.
 Require Import ForeignOperatorsTyping.
 
 Section TUnaryOperators.
@@ -115,6 +117,15 @@ Section TUnaryOperators.
         unary_op_type OpFloatBagMin (Coll Float) Float
     | type_OpFloatMax:
         unary_op_type OpFloatBagMax (Coll Float) Float
+    | type_OpGroupSum {τl} k cn kl sl pf pf' :
+        sublist kl (domain τl) ->
+        Forall (fun s => tdot τl s = Some Nat) sl ->
+        unary_op_type (OpGroupSum cn kl sl)
+                      (Coll (Rec k τl pf))
+                      (Coll (Rec Closed
+                                 (rec_concat_sort
+                                    (rec_concat_sort (rproject τl kl) (map (fun s => (s, Nat)) sl))
+                                    ((cn, Nat)::nil)) pf'))
     | type_OpForeignUnary {fu τin τout} :
         foreign_operators_typing_unary_has_type fu τin τout ->
         unary_op_type (OpForeignUnary fu) τin τout.
@@ -157,6 +168,7 @@ Section TUnaryOperators.
     | Case_aux c "type_OpFloatMean"%string
     | Case_aux c "type_OpFloatBagMin"%string
     | Case_aux c "type_OpFloatBagMax"%string
+    | Case_aux c "type_OpGroupSum"%string
     | Case_aux c "type_OpForeignUnary"%string].
 
   (** Type soundness lemmas for individual operators *)
@@ -233,6 +245,125 @@ Section TUnaryOperators.
       assumption.
   Qed.
   
+  Lemma typed_group_sum_row k τl pf s r :
+    tdot τl s = Some Nat ->
+    r ▹ Rec k τl pf ->
+    exists z, match r with drec r0 => edot r0 s | _ => None end = Some (dnat z).
+  Proof.
+    intros tds typ.
+    destruct r; try solve [inversion typ].
+    invcs typ.
+    rtype_equalizer; subst.
+    unfold tdot, edot in *.
+    match goal with
+    | [F : Forall2 _ ?r0 ?rl, S : sublist τl ?rl |- _] =>
+      assert (HH: exists d', assoc_lookupr ODT_eqdec r0 s = Some d' /\ d' ▹ Nat)
+    end.
+    { eapply Forall2_lookupr_some; [eassumption|].
+      eapply assoc_lookupr_nodup_sublist; qeauto. }
+    destruct HH as [d' [eqd typd]].
+    apply data_type_Nat_inv in typd.
+    destruct typd as [z ?]; subst.
+    eauto.
+  Qed.
+
+  Lemma typed_group_sum_fields k τl pf sl g :
+    Forall (fun s => tdot τl s = Some Nat) sl ->
+    Forall (fun d => d ▹ Rec k τl pf) g ->
+    exists sums,
+      group_sum_fields sl g = Some sums
+      /\ Forall2 (fun d r => fst d = fst r /\ snd d ▹ snd r) sums (map (fun s => (s,Nat)) sl).
+  Proof.
+    intros Fs Fg.
+    unfold group_sum_fields.
+    induction Fs as [|s sl tds Fs IH]; simpl.
+    - eexists; split; [reflexivity|constructor].
+    - assert (HH: exists z, olift dsum (lift_map (fun d => match d with
+                                                            | drec r => edot r s
+                                                            | _ => None
+                                                            end) g) = Some z).
+      { clear IH.
+        induction Fg as [|r g typr Fg IHg]; simpl.
+        - exists 0%Z; reflexivity.
+        - destruct (typed_group_sum_row _ _ _ _ _ tds typr) as [z eqz].
+          rewrite eqz.
+          destruct IHg as [z' eqz'].
+          destruct (lift_map (fun d => match d with
+                                       | drec r => edot r s
+                                       | _ => None
+                                       end) g); simpl in *; try discriminate.
+          rewrite eqz'; simpl; eauto. }
+      destruct HH as [z eqz].
+      rewrite eqz; simpl.
+      destruct IH as [sums [eqs F]].
+      rewrite eqs; simpl.
+      eexists; split; [reflexivity|].
+      constructor; trivial.
+      simpl; split; trivial.
+      constructor.
+  Qed.
+
+  Lemma typed_group_sum_yields_typed_data {l k τl pf} cn kl sl :
+    Forall (fun d => d ▹ Rec k τl pf) l ->
+    sublist kl (domain τl) ->
+    Forall (fun s => tdot τl s = Some Nat) sl ->
+    exists l',
+      group_sum cn kl sl l = Some l'
+      /\ Forall (fun d => d ▹ Rec Closed
+                                  (rec_concat_sort
+                                     (rec_concat_sort (rproject τl kl) (map (fun s => (s,Nat)) sl))
+                                     ((cn,Nat)::nil))
+                                  rec_sort_pf) l'.
+  Proof.
+    intros F sub Fs.
+    assert (projsort: is_list_sorted ODT_lt_dec (domain (rproject τl kl)) = true).
+    { apply (is_list_sorted_sublist pf).
+      apply sublist_domain.
+      apply sublist_rproject. }
+    destruct (typed_group_by_nested_eval_yields_typed_data
+                (fun d => match d with
+                          | drec r => Some (drec (rproject r kl))
+                          | _ => None
+                          end)
+                l (Rec k τl pf) (Rec Closed (rproject τl kl) projsort) F)
+      as [groups [eqg Fg]].
+    { revert F; apply Forall_impl; intros a typ.
+      dtype_inverter.
+      eexists; split; try reflexivity.
+      apply dtrec_full.
+      invcs typ; rtype_equalizer; subst; trivial.
+      apply (rproject_well_typed τl rl); trivial. }
+    unfold group_sum.
+    rewrite eqg; simpl.
+    apply lift_map_Forall_exists_and.
+    revert Fg; apply Forall_impl.
+    intros [key g] [typk typg]; simpl in *.
+    unfold group_sum_of_group; simpl.
+    destruct (typed_group_sum_fields _ _ _ _ _ Fs typg) as [sums [eqs Fsums]].
+    destruct key; try solve [inversion typk].
+    rewrite eqs; simpl.
+    eexists; split; [reflexivity|].
+    invcs typk; rtype_equalizer; subst.
+    intuition; subst.
+    apply dtrec_full.
+    match goal with
+    | [F : Forall2 _ ?keys (rproject τl kl) |- _] =>
+      assert (Fcat: Forall2 (fun d r => fst d = fst r /\ snd d ▹ snd r)
+                            (rec_concat_sort keys sums)
+                            (rec_concat_sort (rproject τl kl) (map (fun s => (s,Nat)) sl)));
+        [ apply rec_sort_Forall2;
+          [ apply sorted_forall_same_domain; apply Forall2_app; trivial
+          | apply Forall2_app; trivial ] | ]
+    end.
+    apply rec_sort_Forall2.
+    - apply sorted_forall_same_domain.
+      apply Forall2_app; trivial.
+      constructor; simpl; trivial.
+      split; trivial; constructor.
+    - apply Forall2_app; trivial.
+      constructor; simpl; trivial.
+      split; trivial; constructor.
+  Qed.
   (* TODO: move this stuff *)
   Definition canon_brands_alt {br:brand_relation} (b:brands) :=
     fold_right meet nil (map (fun x => x::nil) b).
@@ -575,6 +706,19 @@ Section TUnaryOperators.
       unfold lifted_fbag in *; simpl.
       destruct (some_lift e0); subst.
       rewrite e1; simpl; qeauto.
+    - Case "type_OpGroupSum"%string.
+      destruct d1; try solve [inversion H].
+      assert (F: Forall (fun d => d ▹ Rec k τl pf) l).
+      { apply Forall_forall; intros x inx.
+        apply Col_inv in H.
+        rewrite Forall_forall in H; auto. }
+      destruct (typed_group_sum_yields_typed_data cn kl sl F)
+        as [l' [eql typl]]; trivial.
+      rewrite eql; simpl.
+      eexists; split; [reflexivity|].
+      apply dtcoll.
+      revert typl; apply Forall_impl; intros a typ.
+      erewrite Rec_pr_irrel; exact typ.
     - Case "type_OpForeignUnary"%string.
       eapply foreign_operators_typing_unary_sound; eauto.
   Qed.
@@ -617,5 +761,6 @@ Tactic Notation "unary_op_type_cases" tactic(first) ident(c) :=
   | Case_aux c "type_OpFloatMean"%string
   | Case_aux c "type_OpFloatBagMin"%string
   | Case_aux c "type_OpFloatBagMax"%string
+  | Case_aux c "type_OpGroupSum"%string
   | Case_aux c "type_OpForeignUnary"%string].
 

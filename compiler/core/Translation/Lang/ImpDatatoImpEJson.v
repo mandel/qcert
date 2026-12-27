@@ -231,6 +231,13 @@ Section ImpDatatoImpEJson.
         | OpFloatMean => mk_imp_ejson_runtime_call EJsonRuntimeFloatArithMean el
         | OpFloatBagMin => mk_imp_ejson_runtime_call EJsonRuntimeFloatMin [ e ]
         | OpFloatBagMax => mk_imp_ejson_runtime_call EJsonRuntimeFloatMax [ e ]
+        | OpGroupSum cn kl sl =>
+          mk_imp_ejson_runtime_call
+            EJsonRuntimeGroupSum
+            [ ImpExprConst (cejstring (key_encode cn));
+              mk_string_array (map key_encode kl);
+              mk_string_array (map key_encode sl);
+              e ]
         | OpForeignUnary fu =>
           mk_imp_ejson_runtime_call (EJsonRuntimeForeign (foreign_to_ejson_runtime_of_unary_op fu)) el
         end
@@ -254,6 +261,9 @@ Section ImpDatatoImpEJson.
         | OpBagMax => mk_imp_ejson_runtime_call EJsonRuntimeMax [e1; e2]
         | OpBagNth => mk_imp_ejson_runtime_call EJsonRuntimeNth [e1; e2]
         | OpContains => mk_imp_ejson_runtime_call EJsonRuntimeContains [e1; e2]
+        | OpBagLookup s =>
+          mk_imp_ejson_runtime_call
+            EJsonRuntimeBagLookup [e1; ImpExprConst (cejstring (key_encode s)); e2]
         | OpStringConcat => mk_imp_ejson_op EJsonOpAddString el
         | OpStringJoin => mk_imp_ejson_runtime_call EJsonRuntimeStringJoin [e1; e2]
         | OpNatBinary opa =>
@@ -473,6 +483,110 @@ Section ImpDatatoImpEJson.
       inversion IHs; reflexivity.
     Qed.
 
+    Lemma group_sum_fields_data_to_ejson_comm sl rows :
+      lift (map (fun x : string * data => (key_encode (fst x), data_to_ejson (snd x))))
+           (group_sum_fields sl rows) =
+      ejson_group_sum_fields (map key_encode sl) (map data_to_ejson rows).
+    Proof.
+      unfold group_sum_fields, ejson_group_sum_fields.
+      induction sl as [|s sl IH]; [reflexivity|].
+      cbn [map lift_map].
+      rewrite <- IH; clear IH.
+      assert (eqrows:
+                lift (map data_to_ejson)
+                     (lift_map (fun d => match d with
+                                         | drec r => edot r s
+                                         | _ => None
+                                         end) rows)
+                =
+                lift_map (fun j => match ejson_is_record j with
+                                   | Some r => edot r (key_encode s)
+                                   | None => None
+                                   end) (map data_to_ejson rows)).
+      {
+        induction rows as [|d rows IHrows]; [reflexivity|].
+        cbn [map lift_map].
+        rewrite <- IHrows; clear IHrows.
+        assert (eqd:
+                  lift data_to_ejson (match d with
+                                      | drec r => edot r s
+                                      | _ => None
+                                      end)
+                  =
+                  match ejson_is_record (data_to_ejson d) with
+                  | Some r => edot r (key_encode s)
+                  | None => None
+                  end) by (unfold lift, edot; apply edot_key_encode_comm).
+        rewrite <- eqd; clear eqd.
+        destruct (match d with
+                  | drec r => edot r s
+                  | _ => None
+                  end); [|reflexivity].
+        simpl.
+        match goal with
+        | [ |- context [lift_map ?f rows] ] => destruct (lift_map f rows)
+        end; reflexivity.
+      }
+      rewrite <- eqrows; clear eqrows.
+      destruct (lift_map (fun d => match d with
+                                   | drec r => edot r s
+                                   | _ => None
+                                   end) rows) as [vals|]; [|reflexivity].
+      cbn [lift olift].
+      generalize (dsum_to_ejson_sum vals); intros eqs.
+      destruct (dsum vals) as [z|];
+        destruct (ejson_bigints (map data_to_ejson vals)) as [zl|];
+        simpl in eqs; try discriminate; [|reflexivity].
+      inversion eqs as [eqz]; simpl.
+      rewrite <- eqz.
+      match goal with
+      | [ |- context [lift_map ?f sl] ] => destruct (lift_map f sl)
+      end; reflexivity.
+    Qed.
+
+    Lemma group_sum_of_group_data_to_ejson_comm cn sl kg :
+      lift data_to_ejson (group_sum_of_group cn sl kg) =
+      ejson_group_sum_of_group (key_encode cn) (map key_encode sl)
+                               (data_to_ejson (fst kg), map data_to_ejson (snd kg)).
+    Proof.
+      destruct kg as [k g].
+      unfold group_sum_of_group, ejson_group_sum_of_group; cbn [fst snd].
+      destruct k; try reflexivity.
+      - rewrite ejson_record_of_record.
+        rewrite <- group_sum_fields_data_to_ejson_comm.
+        destruct (group_sum_fields sl g) as [sums|]; [|reflexivity].
+        cbn [lift].
+        rewrite length_map.
+        unfold rec_concat_sort.
+        cbn [data_to_ejson].
+        rewrite !rec_concat_key_encode_comm.
+        reflexivity.
+      - destruct k; reflexivity.
+      - destruct k; reflexivity.
+      - simpl; rewrite ejson_brands_map_ejstring; reflexivity.
+    Qed.
+
+    Lemma group_sum_data_to_ejson_comm cn kl sl l :
+      lift (map data_to_ejson) (group_sum cn kl sl l) =
+      ejson_group_sum (key_encode cn) (map key_encode kl) (map key_encode sl) (map data_to_ejson l).
+    Proof.
+      unfold group_sum, ejson_group_sum.
+      rewrite <- ejson_group_by_nested_eval_correct.
+      match goal with
+      | [ |- context [group_by_nested_eval ?f l] ] =>
+        destruct (group_by_nested_eval f l) as [groups|]; [|reflexivity]
+      end.
+      cbn [olift lift].
+      unfold data_to_ejson_partition.
+      induction groups as [|kg groups IH]; [reflexivity|].
+      cbn [map lift_map].
+      rewrite <- group_sum_of_group_data_to_ejson_comm.
+      destruct (group_sum_of_group cn sl kg); [|reflexivity].
+      cbn [lift].
+      rewrite <- IH; clear IH.
+      destruct (lift_map (group_sum_of_group cn sl) groups); reflexivity.
+    Qed.
+
     Lemma imp_data_unary_op_to_imp_ejson_expr_correct
            (σ:pd_bindings) (u:unary_op) (el:list imp_expr) :
       Forall
@@ -631,10 +745,73 @@ Section ImpDatatoImpEJson.
         unfold lifted_fmax, lift; simpl.
         rewrite <- ejson_lifted_fbag_comm.
         destruct (lifted_fbag l); try reflexivity.
+      - Case "OpGroupSum"%string.
+        rewrite !eval_ejson_to_expr_string_array_correct.
+        destruct d; try reflexivity; simpl.
+        rewrite !of_string_list_map_ejstring.
+        generalize (group_sum_data_to_ejson_comm s l l0 l1); unfold lift; intros eqq.
+        rewrite <- eqq.
+        destruct (group_sum s l l0 l1); reflexivity.
+      - (* OpGroupSum, when the argument fails *)
+        rewrite !eval_ejson_to_expr_string_array_correct.
+        reflexivity.
       - Case "OpForeignUnary"%string.
         rewrite <- (foreign_to_ejson_runtime_of_unary_op_correct fu h).
         reflexivity.
         Transparent ejson_to_data.
+    Qed.
+
+    Lemma bag_lookup_data_to_ejson_comm s l v :
+      lift (map data_to_ejson) (bag_lookup s l v) =
+      lift_filter
+        (fun y =>
+           match ejson_is_record y with
+           | Some r =>
+             lift (fun x => if ejson_eq_dec x (data_to_ejson v) then true else false)
+                  (edot r (key_encode s))
+           | None => None
+           end) (map data_to_ejson l).
+    Proof.
+      unfold bag_lookup.
+      induction l as [|d l IHl]; [reflexivity|].
+      cbn [map lift_filter].
+      rewrite <- IHl; clear IHl.
+      assert (eqf:
+                match d with
+                | drec r => lift (fun x => if data_eq_dec x v then true else false) (edot r s)
+                | _ => None
+                end
+                =
+                match ejson_is_record (data_to_ejson d) with
+                | Some r =>
+                  lift (fun x => if ejson_eq_dec x (data_to_ejson v) then true else false)
+                       (edot r (key_encode s))
+                | None => None
+                end).
+      {
+        destruct d; try reflexivity.
+        - rewrite ejson_record_of_record.
+          unfold edot.
+          change ODT_eqdec with string_eqdec.
+          rewrite <- assoc_lookupr_key_encode_comm.
+          destruct (assoc_lookupr string_eqdec l0 s) as [d|]; simpl; try reflexivity.
+          destruct (data_eq_dec d v);
+            destruct (ejson_eq_dec (data_to_ejson d) (data_to_ejson v));
+            try reflexivity.
+          + congruence.
+          + apply data_to_ejson_inj in e; congruence.
+        - destruct d; reflexivity.
+        - destruct d; reflexivity.
+        - simpl; rewrite ejson_brands_map_ejstring; reflexivity.
+      }
+      rewrite <- eqf; clear eqf.
+      destruct (match d with
+                | drec r => lift (fun x => if data_eq_dec x v then true else false) (edot r s)
+                | _ => None
+                end) as [b|]; [|reflexivity].
+      match goal with
+      | [ |- context [lift_filter ?f l] ] => destruct (lift_filter f l)
+      end; destruct b; reflexivity.
     Qed.
 
     Lemma imp_data_binary_op_to_imp_ejson_expr_correct
@@ -727,6 +904,11 @@ Section ImpDatatoImpEJson.
           try reflexivity; simpl.
         + rewrite <- in_data_to_ejson_comm in i1; congruence.
         + rewrite in_data_to_ejson_comm in i1; congruence.
+      - Case "OpBagLookup"%string.
+        destruct d; simpl; try reflexivity.
+        generalize (bag_lookup_data_to_ejson_comm s l d0); unfold lift; intros eqq.
+        rewrite <- eqq.
+        destruct (bag_lookup s l d0); reflexivity.
       - Case "OpStringConcat"%string.
         destruct d; destruct d0; reflexivity.
       - Case "OpStringJoin"%string.

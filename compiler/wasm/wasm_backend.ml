@@ -456,8 +456,10 @@ end = struct
       | EJsonRuntimeNth -> "runtimeNth"
       | EJsonRuntimeCount -> "runtimeCount"
       | EJsonRuntimeContains -> "runtimeContains"
+      | EJsonRuntimeBagLookup -> "runtimeBagLookup"
       | EJsonRuntimeSort -> "runtimeSort"
       | EJsonRuntimeGroupBy -> "runtimeGroupBy"
+      | EJsonRuntimeGroupSum -> "runtimeGroupSum"
       (* String *)
       | EJsonRuntimeLength -> "runtimeLength"
       | EJsonRuntimeSubstring -> "runtimeSubstring"
@@ -528,8 +530,12 @@ end = struct
       | EJsonRuntimeNth -> foreign [i32; i32] [i32]
       | EJsonRuntimeCount -> foreign [i32] [i32]
       | EJsonRuntimeContains -> foreign [i32; i32] [i32]
+      (* No function in the WebAssembly runtime yet *)
+      | EJsonRuntimeBagLookup -> unsupported "runtime operator: bagLookup"
       | EJsonRuntimeSort -> foreign [i32; i32] [i32]
       | EJsonRuntimeGroupBy -> foreign [i32; i32; i32] [i32]
+      (* No function in the WebAssembly runtime yet *)
+      | EJsonRuntimeGroupSum -> unsupported "runtime operator: groupSum"
       | EJsonRuntimeLength -> foreign [i32] [i32]
       | EJsonRuntimeSubstring -> foreign [i32; i32; i32] [i32]
       | EJsonRuntimeSubstringEnd -> foreign [i32; i32] [i32]

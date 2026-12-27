@@ -470,6 +470,11 @@ let pretty_unary_op p sym callb ff u a =
   | OpFloatMean -> pretty_unary_exp sym callb "Favg" ff a
   | OpFloatBagMin -> pretty_unary_exp sym callb "Flist_min" ff a
   | OpFloatBagMax -> pretty_unary_exp sym callb "Flist_max" ff a
+  | OpGroupSum (cn,kl,sl) ->
+      let op =
+        "groupsum[" ^ cn ^ "; " ^ (String.concat "," kl) ^ "; " ^ (String.concat "," sl) ^ "]"
+      in
+      pretty_unary_exp sym callb op ff a
   | OpForeignUnary fu -> pretty_foreign_unary_op p sym callb ff (Obj.magic fu) a
   end
 
@@ -649,6 +654,7 @@ let string_of_binary_op b =
   | OpBagMax -> "amax"
   | OpBagNth -> "anth"
   | OpContains -> "acontains"
+  | OpBagLookup s -> "abaglookup " ^ s
   | OpStringConcat -> "asconcat"
   | OpStringJoin -> "asjoin"
   | OpForeignBinary fb -> string_of_foreign_binary_op (Obj.magic fb)
@@ -672,6 +678,9 @@ let pretty_binary_op p sym callb ff b a1 a2 =
   | OpBagMax -> pretty_infix_exp p 20 sym callb ("{max}",5) ff a1 a2
   | OpBagNth -> pretty_infix_exp p 20 sym callb ("{nth}",5) ff a1 a2
   | OpContains -> pretty_infix_exp p 16 sym callb sym.sin ff a1 a2
+  | OpBagLookup s ->
+      let op = "{lookup " ^ s ^ "}" in
+      pretty_infix_exp p 16 sym callb (op, String.length op) ff a1 a2
   | OpStringConcat -> pretty_infix_exp p 18 sym callb ("^",1) ff a1 a2
   | OpStringJoin -> pretty_infix_exp p 16 sym callb ("{join}",5) ff a1 a2
   | OpForeignBinary fb -> pretty_foreign_binary_op p sym callb ff (Obj.magic fb) a1 a2

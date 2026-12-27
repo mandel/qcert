@@ -68,8 +68,10 @@ Section EJsonRuntimeOperators.
     | EJsonRuntimeNth : ejson_runtime_op
     | EJsonRuntimeCount : ejson_runtime_op
     | EJsonRuntimeContains : ejson_runtime_op
+    | EJsonRuntimeBagLookup : ejson_runtime_op
     | EJsonRuntimeSort : ejson_runtime_op
     | EJsonRuntimeGroupBy : ejson_runtime_op
+    | EJsonRuntimeGroupSum : ejson_runtime_op
     (* String *)
     | EJsonRuntimeLength : ejson_runtime_op
     | EJsonRuntimeSubstring : ejson_runtime_op
@@ -147,8 +149,10 @@ Section EJsonRuntimeOperators.
       | EJsonRuntimeNth => "nth"
       | EJsonRuntimeCount => "count"
       | EJsonRuntimeContains => "contains"
+      | EJsonRuntimeBagLookup => "bagLookup"
       | EJsonRuntimeSort => "sort"
       | EJsonRuntimeGroupBy => "groupBy"
+      | EJsonRuntimeGroupSum => "groupSum"
       (* String *)
       | EJsonRuntimeLength => "length"
       | EJsonRuntimeSubstring => "substring"
@@ -219,8 +223,10 @@ Section EJsonRuntimeOperators.
       | "nth" => Some EJsonRuntimeNth
       | "count" => Some EJsonRuntimeCount
       | "contains" => Some EJsonRuntimeContains
+      | "bagLookup" => Some EJsonRuntimeBagLookup
       | "sort" => Some EJsonRuntimeSort
       | "groupBy" => Some EJsonRuntimeGroupBy
+      | "groupSum" => Some EJsonRuntimeGroupSum
       (* String *)
       | "length" => Some EJsonRuntimeLength
       | "substring" => Some EJsonRuntimeSubstring
@@ -628,6 +634,22 @@ Section EJsonRuntimeOperators.
                then Some (ejbool true) else Some (ejbool false)
              | _ => None
              end) dl
+      | EJsonRuntimeBagLookup =>
+        apply_ternary
+          (fun d1 d2 d3 =>
+             match d1, d2 with
+             | ejarray l, ejstring s =>
+               lift ejarray
+                    (lift_filter
+                       (fun y =>
+                          match ejson_is_record y with
+                          | Some r =>
+                            lift (fun x => if ejson_eq_dec x d3 then true else false)
+                                 (edot r s)
+                          | None => None
+                          end) l)
+             | _, _ => None
+             end) dl
       | EJsonRuntimeSort =>
         apply_binary
           (fun d1 d2 =>
@@ -657,6 +679,15 @@ Section EJsonRuntimeOperators.
              | _ => None
              end) dl
       (* String *)
+      | EJsonRuntimeGroupSum =>
+        match dl with
+        | ejstring cn :: ejarray kl :: ejarray sl :: ejarray l :: nil =>
+          match of_string_list kl, of_string_list sl with
+          | Some kl, Some sl => lift ejarray (ejson_group_sum cn kl sl l)
+          | _, _ => None
+          end
+        | _ => None
+        end
       | EJsonRuntimeLength =>
         apply_unary
           (fun d =>

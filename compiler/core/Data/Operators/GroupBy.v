@@ -14,6 +14,7 @@
 
 Require Import List.
 Require Import String.
+Require Import ZArith.
 Require Import Utils.
 Require Import ForeignData.
 Require Import Data.
@@ -22,6 +23,7 @@ Require Import Iterators.
 Require Import RecOperators.
 Require Import BrandRelation.
 Require Import DataNorm.
+Require Import OperatorsUtils.
 
 Section GroupBy.
   Context {fdata:foreign_data}.
@@ -1151,3 +1153,122 @@ Section GroupBy.
 
 End GroupBy.
 
+(** Grouped sums: for each group of a bag of records, the key fields, the
+    sums of the given integer fields, and the number of rows.  The groups,
+    their order and their keys are those of [group_by_nested_eval]. *)
+
+Section GroupSum.
+  Context {fdata:foreign_data}.
+  Import ListNotations.
+
+  Definition group_sum_fields (sl:list string) (rows:list data) : option (list (string * data)) :=
+    lift_map (fun s =>
+                lift (fun z => (s, dnat z))
+                     (olift dsum (lift_map (fun d => match d with
+                                                     | drec r => edot r s
+                                                     | _ => None
+                                                     end) rows))) sl.
+
+  Definition group_sum_of_group (cn:string) (sl:list string) (kg : data * list data) : option data :=
+    match fst kg with
+    | drec keys =>
+      lift (fun sums =>
+              drec (rec_concat_sort (rec_concat_sort keys sums)
+                                    ((cn, dnat (Z_of_nat (List.length (snd kg))))::nil)))
+           (group_sum_fields sl (snd kg))
+    | _ => None
+    end.
+
+  Definition group_sum (cn:string) (kl sl:list string) (l:list data) : option (list data) :=
+    olift (lift_map (group_sum_of_group cn sl))
+          (group_by_nested_eval
+             (fun d => match d with
+                       | drec r => Some (drec (rproject r kl))
+                       | _ => None
+                       end) l).
+
+  Local Open Scope string.
+
+  Example group_sum_two_groups :
+    group_sum "n" ["k"] ["x"; "y"]
+              [ drec [("k", dstring "a"); ("x", dnat 1); ("y", dnat 10)];
+                drec [("k", dstring "b"); ("x", dnat 2); ("y", dnat 20)];
+                drec [("k", dstring "a"); ("x", dnat 4); ("y", dnat 40)] ]
+    = Some [ drec [("k", dstring "b"); ("n", dnat 1); ("x", dnat 2); ("y", dnat 20)];
+             drec [("k", dstring "a"); ("n", dnat 2); ("x", dnat 5); ("y", dnat 50)] ].
+  Proof. reflexivity. Qed.
+
+  Example group_sum_empty :
+    group_sum "n" ["k"] ["x"] [] = Some [].
+  Proof. reflexivity. Qed.
+
+  Example group_sum_fails :
+    group_sum "n" ["k"] ["x"] [ drec [("k", dstring "a")] ] = None
+    /\ group_sum "n" ["k"] ["x"] [ drec [("k", dstring "a"); ("x", dstring "b")] ] = None.
+  Proof. split; reflexivity. Qed.
+
+  Lemma data_normalized_rec_sort h (r : list (string * data)) :
+    Forall (fun x => data_normalized h (snd x)) r ->
+    data_normalized h (drec (rec_sort r)).
+  Proof.
+    intros F.
+    constructor.
+    - apply Forall_sorted; trivial.
+    - apply rec_sort_sorted with (l1 := r); reflexivity.
+  Qed.
+
+  Lemma data_normalized_group_sum h cn kl sl l l' :
+    group_sum cn kl sl l = Some l' ->
+    Forall (data_normalized h) l ->
+    Forall (data_normalized h) l'.
+  Proof.
+    unfold group_sum, group_by_nested_eval.
+    intros eqq F.
+    destruct (lift_map (fun d : data => match d with
+                                        | drec r => Some (drec (rproject r kl))
+                                        | _ => None
+                                        end) l) as [keys|] eqn:eqkeys;
+      [|discriminate].
+    simpl in eqq.
+    assert (Fkeys : Forall (data_normalized h) keys).
+    { apply (lift_map_Forall eqkeys F).
+      intros d k eqk dn.
+      destruct d; try discriminate.
+      inversion eqk; subst.
+      inversion dn; subst.
+      constructor.
+      - apply Forall_filter; trivial.
+      - apply (@sorted_over_filter string ODT_string); trivial. }
+    apply bdistinct_Forall in Fkeys.
+    match type of eqq with
+    | olift _ ?x = _ => destruct x as [groups|] eqn:eqgroups; [|discriminate]
+    end.
+    simpl in eqq.
+    assert (Fgroups : Forall (fun kg => data_normalized h (fst kg)) groups).
+    { apply (lift_map_Forall eqgroups Fkeys).
+      intros k kg eqkg dn.
+      match type of eqkg with
+      | olift _ ?x = _ => destruct x; [|discriminate]
+      end.
+      inversion eqkg; subst; trivial. }
+    apply (lift_map_Forall eqq Fgroups).
+    intros [k g] d eqd dn.
+    unfold group_sum_of_group in eqd; simpl in eqd, dn.
+    destruct k as [| | | | | |keyr| | | |]; try discriminate.
+    destruct (group_sum_fields sl g) as [sums|] eqn:eqsums; [|discriminate].
+    inversion eqd; subst.
+    assert (Fsums : Forall (fun x => data_normalized h (snd x)) sums).
+    { unfold group_sum_fields in eqsums.
+      apply (lift_map_Forall (P:=fun _ => True) eqsums).
+      - apply Forall_forall; trivial.
+      - intros s x eqx _.
+        apply some_lift in eqx.
+        destruct eqx as [z ? ?]; subst; simpl.
+        constructor. }
+    apply data_normalized_rec_sort.
+    apply Forall_app; [|repeat constructor].
+    apply Forall_sorted.
+    apply Forall_app; trivial.
+    inversion dn; trivial.
+  Qed.
+End GroupSum.

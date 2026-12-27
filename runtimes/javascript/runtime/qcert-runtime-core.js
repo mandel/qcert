@@ -71,6 +71,10 @@ function equal(v1, v2) {
 function compare(v1, v2) {
   const t1 = typeof v1;
   const t2 = typeof v2;
+  /* Short path for two primitive values of one type, as at the end below */
+  if (t1 === t2 && t1 !== 'object') {
+    return v1 === v2 ? 0 : v1 < v2 ? -1 : +1;
+  }
   if (t1 === 'object' && v1 !== null) {
     if (isBoxColl(v1)) {
 	    v1 = unboxColl(v1).slice(0, collLength(v1));
@@ -261,7 +265,9 @@ function iterColl(b, f) {
 	  f(content[i]);
   }
 }
-function distinct(b) {
+/* distinct comparing all pairs, for values without a key.  It keeps the last
+ * occurrence of each value. */
+function distinctScan(b) {
   const result = [ ];
   const content = unboxColl(b);
   for (let i = 0; i < collLength(b); i=i+1) {
@@ -271,6 +277,24 @@ function distinct(b) {
       if (equal(v,content[j])) { dup = true; break; }
     }
     if (!(dup)) { result.push(v); } else { dup = false; }
+  }
+  return boxColl(result);
+}
+/* distinctScan with a table from keys to positions */
+function distinct(b) {
+  const content = unboxColl(b);
+  const length = collLength(b);
+  const keys = valueKeys(content, length);
+  if (keys === null) {
+    return distinctScan(b);
+  }
+  const last = new Map();
+  for (let i = 0; i < length; i=i+1) {
+    last.set(keys[i], i);
+  }
+  const result = [ ];
+  for (let i = 0; i < length; i=i+1) {
+    if (last.get(keys[i]) === i) { result.push(content[i]); }
   }
   return boxColl(result);
 }
@@ -378,7 +402,7 @@ function nth(b1, n) {
 function count(v) {
   return arrayLength(v);
 }
-function contains(v, b) {
+function containsScan(v, b) {
   const content = unboxColl(b);
   for (let i = 0; i < collLength(b); i=i+1) {
     if (equal(v, content[i])) {
@@ -386,6 +410,217 @@ function contains(v, b) {
     }
   }
   return false;
+}
+/* The elements of the bag b whose field s is equal to v */
+function bagLookupFilter(b, s, v) {
+  const result = [ ];
+  const content = unboxColl(b);
+  for (let i = 0; i < collLength(b); i=i+1) {
+    if (equal(recDot(content[i], s), v)) {
+      result.push(content[i]);
+    }
+  }
+  return boxColl(result);
+}
+/* bagLookup is bagLookupFilter with an index, for repeated lookups, and
+ * contains is containsScan with one, for repeated tests.  Neither indexes an
+ * array that it searches only once, such as a bag computed in an outer loop,
+ * and both only scan a short bag, without recording anything.
+ *
+ * An index relies on this: the array of a collection only grows (union and
+ * arrayPush append to it), and its elements do not change.  So a position below
+ * the $length of a collection holds the same value for ever, and what has been
+ * indexed stays true.  A caller of compiled code must therefore not modify an
+ * input (the array, or the records in it) between two executions.
+ */
+/* array -> field or bagElements -> index, or null when that field has been looked
+ * up once (by bagLookup), or the elements tested once (by contains).  An array
+ * that contains has tested once, and nothing else has searched, maps to null.
+ * Only the searches of bags that are not short are recorded: an array that grows
+ * starts being recorded then. */
+const bagIndexes = new WeakMap();
+const bagElements = Symbol('elements'); /* the index of contains, not a field */
+const containsIndexLength = 8; /* contains only scans a shorter bag: cheaper than an index */
+const bagLookupIndexLength = 8; /* bagLookup only scans a shorter bag: cheaper than an index */
+function bagFields(content) {
+  let fields = bagIndexes.get(content);
+  if (!fields) {
+    const tested = fields === null;
+    fields = new Map();
+    if (tested) { fields.set(bagElements, null); }
+    bagIndexes.set(content, fields);
+  }
+  return fields;
+}
+
+/* The values that are indexed are the simple ones: a bigint, a string, a
+ * boolean, a number other than NaN, and $left or $right of one of those.  If v
+ * is simple and equal(x, v), then x is simple too, with the same kind and value
+ * (Map does not distinguish -0 from 0, as equal).  So an element whose field is
+ * not simple is not in the index, and is not equal to any simple v.
+ * Returns null when v is not simple. */
+function simpleKey(v) {
+  let kind = 'plain';
+  if (typeof v === 'object' && v !== null) {
+    const fields = Object.keys(v);
+    if (fields.length !== 1 || (fields[0] !== '$left' && fields[0] !== '$right')) {
+      return null;
+    }
+    kind = fields[0];
+    v = v[kind];
+  }
+  const t = typeof v;
+  if (t === 'bigint' || t === 'string' || t === 'boolean' || (t === 'number' && !Number.isNaN(v))) {
+    return { kind: kind, value: v };
+  }
+  return null;
+}
+/* The key of a value: a string such that two values have the same key exactly
+ * when they are equal.  The values with a key are null, the simple ones above,
+ * and the records (such as $left, $right and dates) of values with a key.
+ * Returns null for any other value: NaN, a collection or an array, undefined.
+ * A value equal to one with a key has a key.
+ *
+ * As equal, a record does not depend on the order of its fields.  Each part of
+ * the key says where it ends (a number by ";", a string or a field name by its
+ * length, a record by "}"), so that two different values have different keys. */
+function valueKey(v) {
+  if (v === null) {
+    return 'n';
+  }
+  if (typeof v === 'object') {
+    if ({}.toString.apply(v) !== '[object Object]' || isBoxColl(v)) {
+      return null;
+    }
+    const names = [ ];
+    for (const name in v) { names.push(name); } /* the fields that compare sees */
+    names.sort();
+    let key = '{';
+    for (const name of names) {
+      const k = valueKey(v[name]);
+      if (k === null) {
+        return null;
+      }
+      key += name.length + ':' + name + k;
+    }
+    return key + '}';
+  }
+  const simple = simpleKey(v);
+  if (simple === null) {
+    return null;
+  }
+  switch (typeof v) {
+  case 'bigint': return 'i' + v + ';';
+  case 'number': return 'f' + v + ';'; /* -0 is written as 0 */
+  case 'string': return 's' + v.length + ':' + v;
+  default: return v ? 'T' : 'F';
+  }
+}
+/* The keys of the first `length` elements of an array, or null when one of them
+ * has no key. */
+function valueKeys(content, length) {
+  const keys = [ ];
+  for (let i = 0; i < length; i=i+1) {
+    const k = valueKey(content[i]);
+    if (k === null) {
+      return null;
+    }
+    keys.push(k);
+  }
+  return keys;
+}
+/* The index of the field s of an array: for each kind, a map from a value to the
+ * positions, in ascending order, among the first `indexed` ones.  Returns null
+ * the first time, which it only records. */
+function bagIndex(content, s) {
+  const fields = bagFields(content);
+  let index = fields.get(s);
+  if (index === undefined) {
+    fields.set(s, null);
+    return null;
+  }
+  if (index === null) {
+    index = { indexed: 0, plain: new Map(), $left: new Map(), $right: new Map() };
+    fields.set(s, index);
+  }
+  return index;
+}
+/* A bag shorter than bagLookupIndexLength is only scanned. */
+function bagLookup(b, s, v) {
+  const content = unboxColl(b);
+  const length = collLength(b);
+  if (!Array.isArray(content) || length < bagLookupIndexLength) {
+    return bagLookupFilter(b, s, v);
+  }
+  const key = simpleKey(v);
+  if (key === null) {
+    return bagLookupFilter(b, s, v);
+  }
+  const index = bagIndex(content, s);
+  if (index === null) {
+    return bagLookupFilter(b, s, v);
+  }
+  /* Index the positions of b that are not yet.  As the filter, recDot throws on
+     an element that is not a record with the field. */
+  while (index.indexed < length) {
+    const k = simpleKey(recDot(content[index.indexed], s));
+    if (k !== null) {
+      const positions = index[k.kind].get(k.value);
+      if (positions === undefined) {
+        index[k.kind].set(k.value, [ index.indexed ]);
+      } else {
+        positions.push(index.indexed);
+      }
+    }
+    index.indexed = index.indexed + 1;
+  }
+  const result = [ ];
+  for (const i of index[key.kind].get(key.value) || [ ]) {
+    if (i >= length) { break; } /* added to the array after b */
+    result.push(content[i]);
+  }
+  return boxColl(result);
+}
+/* A bag shorter than containsIndexLength is only scanned.  The first test of an
+ * array by a longer bag scans it, and only records that it was tested: an array
+ * tested once is not indexed.  The index of the following tests maps the
+ * key of an element to its first position, among the first `indexed` ones. */
+function contains(v, b) {
+  const content = unboxColl(b);
+  if (!Array.isArray(content) || collLength(b) < containsIndexLength) {
+    return containsScan(v, b);
+  }
+  if (!bagIndexes.has(content)) {
+    bagIndexes.set(content, null); /* no Map for an array tested once */
+    return containsScan(v, b);
+  }
+  const fields = bagFields(content);
+  let index = fields.get(bagElements);
+  if (index === undefined) {
+    fields.set(bagElements, null);
+    return containsScan(v, b);
+  }
+  const key = valueKey(v);
+  if (key === null) {
+    return containsScan(v, b);
+  }
+  if (index === null) {
+    index = { indexed: 0, positions: new Map() };
+    fields.set(bagElements, index);
+  }
+  const length = collLength(b);
+  while (index.indexed < length) {
+    const k = valueKey(content[index.indexed]);
+    if (k === null) {
+      return containsScan(v, b); /* the index stops before this element */
+    }
+    if (!index.positions.has(k)) {
+      index.positions.set(k, index.indexed);
+    }
+    index.indexed = index.indexed + 1;
+  }
+  const position = index.positions.get(key);
+  return position !== undefined && position < length; /* not added after b */
 }
 function compareOfMultipleCriterias(scl) {
   const criterias = unboxColl(scl);
@@ -423,7 +658,9 @@ function groupByOfKey(l,k,keysf) {
   });
   return boxColl(result);
 }
-function groupByNested(l,keysf) {
+/* groupByNested comparing all keys, for keys without a key in the sense of
+ * valueKey */
+function groupByNestedScan(l,keysf) {
   const keys = unboxColl(distinct(boxColl(l.map(keysf))));
   const result = [ ];
   keys.forEach((k) => {
@@ -431,7 +668,34 @@ function groupByNested(l,keysf) {
   });
   return result;
 }
-function groupBy(g,kl,l) {
+/* groupByNestedScan in one pass: the groups in the order of the last occurrence
+ * of their keys, each with the keys of that occurrence, as distinct does. */
+function groupByNested(l,keysf) {
+  const keys = l.map(keysf);
+  const texts = valueKeys(keys, keys.length);
+  if (texts === null) {
+    return groupByNestedScan(l,keysf);
+  }
+  const groups = new Map();
+  for (let i = 0; i < l.length; i=i+1) {
+    const group = groups.get(texts[i]);
+    if (group === undefined) {
+      groups.set(texts[i], { last: i, elements: [ l[i] ] });
+    } else {
+      group.last = i;
+      group.elements.push(l[i]);
+    }
+  }
+  const result = [ ];
+  for (let i = 0; i < l.length; i=i+1) {
+    const group = groups.get(texts[i]);
+    if (group.last === i) {
+      result.push({ 'keys': keys[i], 'group' : boxColl(group.elements) });
+    }
+  }
+  return result;
+}
+function groupByWith(nested,g,kl,l) {
   l = unboxColl(l).slice(0, collLength(l));
   kl = unboxColl(kl).slice(0, collLength(kl));
   // g is partition name
@@ -440,7 +704,7 @@ function groupBy(g,kl,l) {
   const keysf = function (j) {
     return recProject(j,kl);
   };
-  const grouped = groupByNested(l,keysf);
+  const grouped = nested(l,keysf);
   const result = [ ];
   grouped.forEach((x) => {
     const gRec = {};
@@ -448,6 +712,98 @@ function groupBy(g,kl,l) {
     result.push(recConcat(x.keys, gRec));
   });
   return boxColl(result);
+}
+function groupBy(g,kl,l) {
+  return groupByWith(groupByNested,g,kl,l);
+}
+function groupByScan(g,kl,l) {
+  return groupByWith(groupByNestedScan,g,kl,l);
+}
+/* The record of a group of groupSum: the key fields, the sums of the fields sl,
+ * and the number of rows under the name cn.  On a name used twice, the count
+ * wins over a sum, and a sum over a key, as in Rocq. */
+function groupSumRecord(cn,keys,sl,sums,n) {
+  const sumRec = {};
+  for (let j = 0; j < sl.length; j=j+1) {
+    sumRec[sl[j]] = sums[j];
+  }
+  const countRec = {};
+  countRec[cn] = BigInt(n);
+  return recConcat(recConcat(keys, sumRec), countRec);
+}
+/* The reference for groupSum: groups by scanning, then sums each field of each
+ * group.  cn is the name of the count, kl the key fields, sl the summed fields,
+ * l a collection of records. */
+function groupSumScan(cn,kl,sl,l) {
+  l = unboxColl(l).slice(0, collLength(l));
+  kl = unboxColl(kl).slice(0, collLength(kl));
+  sl = unboxColl(sl).slice(0, collLength(sl));
+  const keysf = (j) => recProject(j,kl);
+  const result = groupByNestedScan(l,keysf).map((x) => {
+    const rows = unboxColl(x.group);
+    const sums = sl.map((s) => rows.reduce((total, row) => total + recDot(row, s), 0n));
+    return groupSumRecord(cn, x.keys, sl, sums, rows.length);
+  });
+  return boxColl(result);
+}
+/* groupSumScan in one pass, without building the groups: the same groups in the
+ * same order as groupByNested.  The key of a row is the concatenation of the keys
+ * (valueKey) of its key fields, in the order of kl; each of them says where it
+ * ends, so two rows have the same text exactly when their key fields are equal.
+ * It leaves to groupSumScan the rows that are not records or lack a key field,
+ * the key fields without a key in the sense of valueKey, and the rows without a
+ * bigint in a summed field.  It also leaves to it the arguments on which reading
+ * a field is not projecting on it: l, kl or sl without an array, a key name that
+ * is not a string or is __proto__, and the names $coll and $length together,
+ * which make the projection a collection. */
+function groupSum(cn,kl,sl,l) {
+  const content = unboxColl(l);
+  if (!Array.isArray(content)) {
+    return groupSumScan(cn,kl,sl,l); /* before reading kl: the same error */
+  }
+  const length = collLength(l);
+  const names = unboxColl(kl).slice(0, collLength(kl));
+  const fields = unboxColl(sl).slice(0, collLength(sl));
+  if (!Array.isArray(names) || !Array.isArray(fields) ||
+      !names.every((name) => typeof name === 'string' && name !== '__proto__') ||
+      (names.includes('$coll') && names.includes('$length'))) {
+    return groupSumScan(cn,kl,sl,l);
+  }
+  const groups = new Map();
+  for (let i = 0; i < length; i=i+1) {
+    const row = content[i];
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      return groupSumScan(cn,kl,sl,l);
+    }
+    let text = '';
+    for (let j = 0; j < names.length; j=j+1) {
+      if (!Object.prototype.hasOwnProperty.call(row,names[j])) {
+        return groupSumScan(cn,kl,sl,l);
+      }
+      const k = valueKey(row[names[j]]);
+      if (k === null) {
+        return groupSumScan(cn,kl,sl,l);
+      }
+      text += k;
+    }
+    let group = groups.get(text);
+    if (group === undefined) {
+      group = { last: i, count: 0, sums: fields.map(() => 0n) };
+      groups.set(text, group);
+    }
+    group.last = i;
+    group.count = group.count + 1;
+    for (let j = 0; j < fields.length; j=j+1) {
+      const v = Object.prototype.hasOwnProperty.call(row,fields[j]) ? row[fields[j]] : undefined;
+      if (typeof v !== 'bigint') {
+        return groupSumScan(cn,kl,sl,l);
+      }
+      group.sums[j] += v;
+    }
+  }
+  const order = Array.from(groups.values()).sort((a, b) => a.last - b.last);
+  return boxColl(order.map((group) =>
+    groupSumRecord(cn, recProject(content[group.last], names), fields, group.sums, group.count)));
 }
 
 /* String */
