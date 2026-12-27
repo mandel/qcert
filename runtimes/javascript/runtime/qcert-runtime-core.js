@@ -747,44 +747,63 @@ function groupSumScan(cn,kl,sl,l) {
   return boxColl(result);
 }
 /* groupSumScan in one pass, without building the groups: the same groups in the
- * same order as groupByNested.  It leaves to groupSumScan the keys without a key
- * in the sense of valueKey, and the rows without a bigint in a summed field. */
+ * same order as groupByNested.  The key of a row is the concatenation of the keys
+ * (valueKey) of its key fields, in the order of kl; each of them says where it
+ * ends, so two rows have the same text exactly when their key fields are equal.
+ * It leaves to groupSumScan the rows that are not records or lack a key field,
+ * the key fields without a key in the sense of valueKey, and the rows without a
+ * bigint in a summed field.  It also leaves to it the arguments on which reading
+ * a field is not projecting on it: l, kl or sl without an array, a key name that
+ * is not a string or is __proto__, and the names $coll and $length together,
+ * which make the projection a collection. */
 function groupSum(cn,kl,sl,l) {
-  const content = unboxColl(l).slice(0, collLength(l));
+  const content = unboxColl(l);
+  if (!Array.isArray(content)) {
+    return groupSumScan(cn,kl,sl,l); /* before reading kl: the same error */
+  }
+  const length = collLength(l);
   const names = unboxColl(kl).slice(0, collLength(kl));
   const fields = unboxColl(sl).slice(0, collLength(sl));
-  const keys = content.map((j) => recProject(j,names));
-  const texts = valueKeys(keys, keys.length);
-  if (texts === null) {
+  if (!Array.isArray(names) || !Array.isArray(fields) ||
+      !names.every((name) => typeof name === 'string' && name !== '__proto__') ||
+      (names.includes('$coll') && names.includes('$length'))) {
     return groupSumScan(cn,kl,sl,l);
   }
   const groups = new Map();
-  for (let i = 0; i < content.length; i=i+1) {
-    let group = groups.get(texts[i]);
+  for (let i = 0; i < length; i=i+1) {
+    const row = content[i];
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      return groupSumScan(cn,kl,sl,l);
+    }
+    let text = '';
+    for (let j = 0; j < names.length; j=j+1) {
+      if (!Object.prototype.hasOwnProperty.call(row,names[j])) {
+        return groupSumScan(cn,kl,sl,l);
+      }
+      const k = valueKey(row[names[j]]);
+      if (k === null) {
+        return groupSumScan(cn,kl,sl,l);
+      }
+      text += k;
+    }
+    let group = groups.get(text);
     if (group === undefined) {
       group = { last: i, count: 0, sums: fields.map(() => 0n) };
-      groups.set(texts[i], group);
+      groups.set(text, group);
     }
     group.last = i;
     group.count = group.count + 1;
-    const row = content[i];
     for (let j = 0; j < fields.length; j=j+1) {
-      if (typeof row !== 'object' || row === null ||
-          !Object.prototype.hasOwnProperty.call(row,fields[j]) ||
-          typeof row[fields[j]] !== 'bigint') {
+      const v = Object.prototype.hasOwnProperty.call(row,fields[j]) ? row[fields[j]] : undefined;
+      if (typeof v !== 'bigint') {
         return groupSumScan(cn,kl,sl,l);
       }
-      group.sums[j] += row[fields[j]];
+      group.sums[j] += v;
     }
   }
-  const result = [ ];
-  for (let i = 0; i < content.length; i=i+1) {
-    const group = groups.get(texts[i]);
-    if (group.last === i) {
-      result.push(groupSumRecord(cn, keys[i], fields, group.sums, group.count));
-    }
-  }
-  return boxColl(result);
+  const order = Array.from(groups.values()).sort((a, b) => a.last - b.last);
+  return boxColl(order.map((group) =>
+    groupSumRecord(cn, recProject(content[group.last], names), fields, group.sums, group.count)));
 }
 
 /* String */

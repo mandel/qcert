@@ -26,6 +26,7 @@
 
 const fs = require('fs');
 const getRuntime = require('../lib/qcertRuntime');
+const groupSumEdges = require('./group_sum_edges');
 
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -360,6 +361,21 @@ function main(file, showKnown) {
     if (op.unknown.length > 0) {
       console.log('    UNKNOWN:');
       examples(op.unknown);
+    }
+  }
+  /* groupSum against its reference only, on the inputs of group_sum_edges.js */
+  const differ = [];
+  for (const args of groupSumEdges) {
+    const found = outcome(runtime, 'groupSum', args);
+    if (!likeReference(runtime, 'groupSum', args, found, 0)) differ.push({ args, found });
+  }
+  total.unknown += differ.length;
+  console.log(`groupSum (edge inputs): ${groupSumEdges.length} compared, ${differ.length} differ`);
+  for (const { args, found } of differ.slice(0, 3)) {
+    const reference = outcome(runtime, REFERENCES.groupSum, args);
+    console.log(`      args      ${cut(show(args))}`);
+    for (const [label, o] of [['reference', reference], ['groupSum ', found]]) {
+      console.log(`      ${label} ${cut(o.error === undefined ? show(o.value) : `threw ${o.error}`)}`);
     }
   }
   for (const n of notCovered) console.log(`not covered, ${n}`);
