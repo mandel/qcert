@@ -83,6 +83,7 @@ const REFERENCES = {
   contains: 'containsScan',
   distinct: 'distinctScan',
   groupBy: 'groupByScan',
+  groupSum: 'groupSumScan',
 };
 
 /* Are two results identical: the same values (-0 is not 0), with the fields in
@@ -101,8 +102,9 @@ function identical(x, y, depth) {
 }
 
 /* How deep the runtime builds new values: the box and its array, and for
- * groupBy the records, the boxes of the groups and their arrays. */
-const DEPTH = { bagLookup: 2, contains: 0, distinct: 2, groupBy: 5 };
+ * groupBy the records, the boxes of the groups and their arrays; for groupSum
+ * the records. */
+const DEPTH = { bagLookup: 2, contains: 0, distinct: 2, groupBy: 5, groupSum: 3 };
 
 const outcome = (runtime, name, args) => {
   try {
@@ -189,7 +191,7 @@ const KNOWN = [
     when: (d) => Array.isArray(d.result) &&
                  same({ $coll: d.result, $length: d.result.length }, d.case.expected) },
   { ops: ['equal', 'contains', 'distinct', 'recMerge', 'minus', 'min', 'max', 'groupBy',
-          'bagLookup'],
+          'bagLookup', 'groupSum'],
     why: BAGS,
     when: (d) => d.error === undefined && reordered(d) },
   { ops: ['minus', 'min', 'max'],

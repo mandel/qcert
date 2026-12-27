@@ -254,6 +254,20 @@ let core_args = function
       fields [ ("a", Coq_ejbigint (int 2)); ("b", strings b); ("c", index ()) ]
     in
     [ Coq_ejstring (pick [ "g"; "a"; "c" ]); strings (subset [ "a"; "b" ]); bag (pool row) ]
+  | EJsonRuntimeGroupSum ->
+    (* keys "a" and "b", sums of "c" and "k": one time in ten a row misses a
+       field or holds something else.  The count and the sums may take the name
+       of a key. *)
+    let complete = chance 90 in
+    let summed () = if complete || chance 90 then index () else string () in
+    let row () =
+      let b = pick [ []; [ "x"; "y" ]; [ "y"; "x" ] ] in
+      let row = [ ("a", Coq_ejbigint (int 2)); ("b", strings b); ("c", summed ()); ("k", summed ()) ] in
+      fields (List.filter (fun _ -> complete || chance 90) row)
+    in
+    let sums = if chance 10 then [ "a"; "c" ] else subset [ "c"; "k" ] in
+    [ Coq_ejstring (pick [ "n"; "n"; "a"; "c" ]); strings (subset [ "a"; "b" ]); strings sums;
+      bag (pool row) ]
   | EJsonRuntimeLength -> [ string () ]
   | EJsonRuntimeSubstring -> [ string (); index (); index () ]
   | EJsonRuntimeSubstringEnd -> [ string (); index () ]
@@ -334,6 +348,9 @@ let operators =
     [ EJsonRuntimeUriEncode; EJsonRuntimeUriDecode ]
   (* last, so that adding it left the cases of the others as they were *)
   @ [ EJsonRuntimeBagLookup ]
+
+(* Added after all the other cases, which this leaves as they were. *)
+let later_operators = [ EJsonRuntimeGroupSum ]
 
 (** Cases *)
 
@@ -607,6 +624,27 @@ let short_sequence () =
   search (any ());
   line [ ("label", quote "short bags") ]
 
+(* As [large_group_by], with summed fields "c" and "d".  One time in ten some rows
+   lack a summed field or hold something else than an integer. *)
+let large_group_sum () =
+  let without_key = chance 30 in
+  let complete = chance 90 in
+  let column () =
+    let values = few (2 + int 4) (fun () -> keyed 1) in
+    if without_key && chance 40 then
+      let others = few 3 unkeyed in
+      fun () -> if chance 5 then others () else values ()
+    else values
+  in
+  let a = column () and b = column () and k = column () in
+  let summed () = if complete || chance 99 then nat () else string () in
+  let row () =
+    let row = [ ("a", a ()); ("b", b ()); ("c", summed ()); ("d", summed ()); ("k", k ()) ] in
+    fields (List.filter (fun _ -> complete || chance 99) row)
+  in
+  [ Coq_ejstring (pick [ "n"; "a"; "c" ]); strings (subset [ "a"; "b"; "k" ]);
+    strings (subset [ "c"; "d" ]); Coq_ejarray (repeat (100 + int 300) row) ]
+
 let large_cases = 100
 
 let large_case op args =
@@ -632,4 +670,10 @@ let () =
   done;
   for _ = 1 to cases_per_operator do print_endline (contains_sequence ()) done;
   for _ = 1 to cases_per_operator do print_endline (mixed_sequence ()) done;
-  for _ = 1 to cases_per_operator do print_endline (short_sequence ()) done
+  for _ = 1 to cases_per_operator do print_endline (short_sequence ()) done;
+  List.iter
+    (fun op -> for _ = 1 to cases_per_operator do print_endline (case op) done)
+    later_operators;
+  for _ = 1 to large_cases do
+    print_endline (large_case EJsonRuntimeGroupSum (large_group_sum ()))
+  done

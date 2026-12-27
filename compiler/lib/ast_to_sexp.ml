@@ -270,6 +270,11 @@ let unary_op_to_sexp (u:UnaryOperators.unary_op) : sexp =
   | OpFloatMean -> STerm ("OpFloatMean",[])
   | OpFloatBagMin -> STerm ("OpFloatBagMin",[])
   | OpFloatBagMax -> STerm ("OpFloatBagMax",[])
+  | OpGroupSum (cn,kl,sl) ->
+      STerm ("OpGroupSum",
+             [coq_string_to_sstring cn;
+              STerm ("keys", coq_string_list_to_sstring_list kl);
+              STerm ("sums", coq_string_list_to_sstring_list sl)])
   | OpForeignUnary fuop -> SString (Pretty_common.string_of_foreign_unary_op (Obj.magic fuop))
   end
 
@@ -323,6 +328,10 @@ let sexp_to_unary_op (se:sexp) : UnaryOperators.unary_op =
   | STerm ("OpFloatMean",[]) -> OpFloatMean
   | STerm ("OpFloatBagMin",[]) -> OpFloatBagMin
   | STerm ("OpFloatBagMax",[]) -> OpFloatBagMax
+  | STerm ("OpGroupSum",[cn; STerm ("keys", kl); STerm ("sums", sl)]) ->
+      OpGroupSum (sstring_to_coq_string cn,
+                  sstring_list_to_coq_string_list kl,
+                  sstring_list_to_coq_string_list sl)
   (* WARNING: Those are not printed, only parsed *)
   | STerm ("OpSqlDateFromString",[]) -> Enhanced.Ops.Unary.coq_OpSqlDateFromString
   | STerm ("OpSqlDatePeriodromString",[]) -> Enhanced.Ops.Unary.coq_OpSqlDatePeriodFromString

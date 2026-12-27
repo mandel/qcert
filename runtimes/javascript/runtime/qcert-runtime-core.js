@@ -719,6 +719,73 @@ function groupBy(g,kl,l) {
 function groupByScan(g,kl,l) {
   return groupByWith(groupByNestedScan,g,kl,l);
 }
+/* The record of a group of groupSum: the key fields, the sums of the fields sl,
+ * and the number of rows under the name cn.  On a name used twice, the count
+ * wins over a sum, and a sum over a key, as in Rocq. */
+function groupSumRecord(cn,keys,sl,sums,n) {
+  const sumRec = {};
+  for (let j = 0; j < sl.length; j=j+1) {
+    sumRec[sl[j]] = sums[j];
+  }
+  const countRec = {};
+  countRec[cn] = BigInt(n);
+  return recConcat(recConcat(keys, sumRec), countRec);
+}
+/* The reference for groupSum: groups by scanning, then sums each field of each
+ * group.  cn is the name of the count, kl the key fields, sl the summed fields,
+ * l a collection of records. */
+function groupSumScan(cn,kl,sl,l) {
+  l = unboxColl(l).slice(0, collLength(l));
+  kl = unboxColl(kl).slice(0, collLength(kl));
+  sl = unboxColl(sl).slice(0, collLength(sl));
+  const keysf = (j) => recProject(j,kl);
+  const result = groupByNestedScan(l,keysf).map((x) => {
+    const rows = unboxColl(x.group);
+    const sums = sl.map((s) => rows.reduce((total, row) => total + recDot(row, s), 0n));
+    return groupSumRecord(cn, x.keys, sl, sums, rows.length);
+  });
+  return boxColl(result);
+}
+/* groupSumScan in one pass, without building the groups: the same groups in the
+ * same order as groupByNested.  It leaves to groupSumScan the keys without a key
+ * in the sense of valueKey, and the rows without a bigint in a summed field. */
+function groupSum(cn,kl,sl,l) {
+  const content = unboxColl(l).slice(0, collLength(l));
+  const names = unboxColl(kl).slice(0, collLength(kl));
+  const fields = unboxColl(sl).slice(0, collLength(sl));
+  const keys = content.map((j) => recProject(j,names));
+  const texts = valueKeys(keys, keys.length);
+  if (texts === null) {
+    return groupSumScan(cn,kl,sl,l);
+  }
+  const groups = new Map();
+  for (let i = 0; i < content.length; i=i+1) {
+    let group = groups.get(texts[i]);
+    if (group === undefined) {
+      group = { last: i, count: 0, sums: fields.map(() => 0n) };
+      groups.set(texts[i], group);
+    }
+    group.last = i;
+    group.count = group.count + 1;
+    const row = content[i];
+    for (let j = 0; j < fields.length; j=j+1) {
+      if (typeof row !== 'object' || row === null ||
+          !Object.prototype.hasOwnProperty.call(row,fields[j]) ||
+          typeof row[fields[j]] !== 'bigint') {
+        return groupSumScan(cn,kl,sl,l);
+      }
+      group.sums[j] += row[fields[j]];
+    }
+  }
+  const result = [ ];
+  for (let i = 0; i < content.length; i=i+1) {
+    const group = groups.get(texts[i]);
+    if (group.last === i) {
+      result.push(groupSumRecord(cn, keys[i], fields, group.sums, group.count));
+    }
+  }
+  return boxColl(result);
+}
 
 /* String */
 function length(v) {

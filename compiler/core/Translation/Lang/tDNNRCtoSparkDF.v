@@ -243,6 +243,7 @@ Section tDNNRCtoSparkDF.
     | OpNatMin => prefix "anummin"
     | OpNatMean => prefix "arithMean"
     | OpForeignUnary o => foreign_to_scala_unary_op o x
+    | OpGroupSum _ _ _ => "GROUPSUM???"
     | OpFloatSum => postfix "sum"
 
     (* TODO *)

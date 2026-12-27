@@ -213,6 +213,8 @@ Section NNRCtoJava.
                      | OpFloatBagMin => mk_java_unary_op0 "float_list_min" e1
                      | OpFloatBagMax =>  mk_java_unary_op0 "float_list_max" e1
                      | OpFloatMean => mk_java_unary_op0 "float_list_mean" e1
+                     (* No Java runtime function yet: javac rejects the code *)
+                     | OpGroupSum _ _ _ => mk_java_unary_op0 "groupSum_unsupported" e1
                      | OpForeignUnary fu
                        => foreign_to_java_unary_op i eol quotel fu e1
                      end in
