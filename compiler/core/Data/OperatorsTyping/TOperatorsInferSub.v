@@ -291,6 +291,12 @@ Section TOperatorsInferSub.
         if subtype_dec τ₁ (Coll Float)
         then Some (Float, Coll Float)
         else None
+      | OpGroupSum cn kl sl =>
+        let τ₁' := τ₁ ⊔ (Coll ⊥) in
+        match (tuncoll τ₁') with
+        | Some τ₁₀ => lift (fun τ => (τ, τ₁')) (tgroupsum cn kl sl τ₁₀)
+        | None => None
+        end
       | OpForeignUnary fu =>
         foreign_operators_typing_unary_infer_sub fu τ₁
       end.
