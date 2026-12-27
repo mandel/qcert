@@ -32,6 +32,7 @@ Require Import cNNRCVars.
 Require Import NNRCRewriteUtil.
 Require Import NNRCRewrite.
 Require Import TNNRCRewrite.
+Require Import NNRCPretest.
 Require Import OptimizerLogger.
 Require Import OptimizerStep.
 
@@ -1461,6 +1462,16 @@ Section NNRCOptimizer.
   Definition tflatten_for_flatten_step_correct {model:basic_model}
     := mkOptimizerStepModel tflatten_for_flatten_step tflatten_for_flatten_fun_correctness.
 
+  Definition tfor_pretest_step {fruntime:foreign_runtime}
+    := mkOptimizerStep
+         "flatten/for pretest" (* name *)
+         "Test a condition that does not depend on the loop variable before the loop" (* description *)
+         "tfor_pretest_fun" (* lemma name *)
+         tfor_pretest_fun (* lemma *).
+
+  Definition tfor_pretest_step_correct {model:basic_model}
+    := mkOptimizerStepModel tfor_pretest_step tfor_pretest_fun_correctness.
+
   (* list of all optimizations *)
     Definition tnnrc_optim_list {fruntime:foreign_runtime} : list (@OptimizerStep nnrc)
       := [
@@ -1499,6 +1510,7 @@ Section NNRCOptimizer.
           ; teither_tree_step
           ; tfor_flatten_tree_step
           ; tflatten_for_flatten_step
+          ; tfor_pretest_step
         ].
 
     Definition tnnrc_optim_model_list {model:basic_model} : list (OptimizerStepModel tnnrc_rewrites_to)
@@ -1538,6 +1550,7 @@ Section NNRCOptimizer.
           ; teither_tree_step_correct
           ; tfor_flatten_tree_step_correct
           ; tflatten_for_flatten_step_correct
+          ; tfor_pretest_step_correct
         ].
 
   Lemma tnnrc_optim_model_list_complete {model:basic_model}

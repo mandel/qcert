@@ -254,6 +254,9 @@ Section ImpDatatoImpEJson.
         | OpBagMax => mk_imp_ejson_runtime_call EJsonRuntimeMax [e1; e2]
         | OpBagNth => mk_imp_ejson_runtime_call EJsonRuntimeNth [e1; e2]
         | OpContains => mk_imp_ejson_runtime_call EJsonRuntimeContains [e1; e2]
+        | OpBagLookup s =>
+          mk_imp_ejson_runtime_call
+            EJsonRuntimeBagLookup [e1; ImpExprConst (cejstring (key_encode s)); e2]
         | OpStringConcat => mk_imp_ejson_op EJsonOpAddString el
         | OpStringJoin => mk_imp_ejson_runtime_call EJsonRuntimeStringJoin [e1; e2]
         | OpNatBinary opa =>
@@ -637,6 +640,59 @@ Section ImpDatatoImpEJson.
         Transparent ejson_to_data.
     Qed.
 
+    Lemma bag_lookup_data_to_ejson_comm s l v :
+      lift (map data_to_ejson) (bag_lookup s l v) =
+      lift_filter
+        (fun y =>
+           match ejson_is_record y with
+           | Some r =>
+             lift (fun x => if ejson_eq_dec x (data_to_ejson v) then true else false)
+                  (edot r (key_encode s))
+           | None => None
+           end) (map data_to_ejson l).
+    Proof.
+      unfold bag_lookup.
+      induction l as [|d l IHl]; [reflexivity|].
+      cbn [map lift_filter].
+      rewrite <- IHl; clear IHl.
+      assert (eqf:
+                match d with
+                | drec r => lift (fun x => if data_eq_dec x v then true else false) (edot r s)
+                | _ => None
+                end
+                =
+                match ejson_is_record (data_to_ejson d) with
+                | Some r =>
+                  lift (fun x => if ejson_eq_dec x (data_to_ejson v) then true else false)
+                       (edot r (key_encode s))
+                | None => None
+                end).
+      {
+        destruct d; try reflexivity.
+        - rewrite ejson_record_of_record.
+          unfold edot.
+          change ODT_eqdec with string_eqdec.
+          rewrite <- assoc_lookupr_key_encode_comm.
+          destruct (assoc_lookupr string_eqdec l0 s) as [d|]; simpl; try reflexivity.
+          destruct (data_eq_dec d v);
+            destruct (ejson_eq_dec (data_to_ejson d) (data_to_ejson v));
+            try reflexivity.
+          + congruence.
+          + apply data_to_ejson_inj in e; congruence.
+        - destruct d; reflexivity.
+        - destruct d; reflexivity.
+        - simpl; rewrite ejson_brands_map_ejstring; reflexivity.
+      }
+      rewrite <- eqf; clear eqf.
+      destruct (match d with
+                | drec r => lift (fun x => if data_eq_dec x v then true else false) (edot r s)
+                | _ => None
+                end) as [b|]; [|reflexivity].
+      match goal with
+      | [ |- context [lift_filter ?f l] ] => destruct (lift_filter f l)
+      end; destruct b; reflexivity.
+    Qed.
+
     Lemma imp_data_binary_op_to_imp_ejson_expr_correct
            (σ:pd_bindings) (b:binary_op) (el:list imp_expr) :
       Forall
@@ -727,6 +783,11 @@ Section ImpDatatoImpEJson.
           try reflexivity; simpl.
         + rewrite <- in_data_to_ejson_comm in i1; congruence.
         + rewrite in_data_to_ejson_comm in i1; congruence.
+      - Case "OpBagLookup"%string.
+        destruct d; simpl; try reflexivity.
+        generalize (bag_lookup_data_to_ejson_comm s l d0); unfold lift; intros eqq.
+        rewrite <- eqq.
+        destruct (bag_lookup s l d0); reflexivity.
       - Case "OpStringConcat"%string.
         destruct d; destruct d0; reflexivity.
       - Case "OpStringJoin"%string.
