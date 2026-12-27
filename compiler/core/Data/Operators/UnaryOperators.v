@@ -79,6 +79,8 @@ Section UnaryOperators.
   | OpFloatMean : unary_op                           (**r arithmetic mean *)
   | OpFloatBagMin : unary_op                         (**r minimum *)
   | OpFloatBagMax : unary_op                         (**r maximum *)
+  | OpGroupSum : string -> list string -> list string -> unary_op
+    (**r for each group of a bag of records: the key fields, the sums of the given integer fields, and the number of rows.  Arguments: name of the count field, key fields, summed fields *)
   | OpForeignUnary
       (fu:foreign_operators_unary) : unary_op        (**r foreign unary operators *)
   .
@@ -115,6 +117,8 @@ Section UnaryOperators.
     - induction b; decide equality; apply string_dec.
     - apply nat_arith_unary_op_eqdec.
     - apply float_arith_unary_op_eqdec.
+    - apply (List.list_eq_dec string_dec).
+    - apply (List.list_eq_dec string_dec).
     - apply foreign_operators_unary_dec.
   Defined.
 
@@ -205,6 +209,10 @@ Section UnaryOperators.
             | OpFloatMean => "OpFloatMean"
             | OpFloatBagMin => "OpFloatBagMin"
             | OpFloatBagMax => "OpFloatBagMax"
+            | OpGroupSum cn kl sl =>
+              "(OpGroupSum " ++ cn ++ " "
+                              ++ (string_bracket "[" (concat "," kl) "]") ++ " "
+                              ++ (string_bracket "[" (concat "," sl) "]") ++ ")"
             | OpForeignUnary fu => toString fu
             end
        }.
@@ -247,6 +255,7 @@ Tactic Notation "unary_op_cases" tactic(first) ident(c) :=
   | Case_aux c "OpFloatMean"%string
   | Case_aux c "OpFloatBagMin"%string
   | Case_aux c "OpFloatBagMax"%string
+  | Case_aux c "OpGroupSum"%string
   | Case_aux c "OpForeignUnary"%string
   ].
 

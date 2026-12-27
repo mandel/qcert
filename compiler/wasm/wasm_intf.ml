@@ -88,8 +88,10 @@ module type IMP_EJSON = sig
     | EJsonRuntimeNth
     | EJsonRuntimeCount
     | EJsonRuntimeContains
+    | EJsonRuntimeBagLookup
     | EJsonRuntimeSort
     | EJsonRuntimeGroupBy
+    | EJsonRuntimeGroupSum
     | EJsonRuntimeLength
     | EJsonRuntimeSubstring
     | EJsonRuntimeSubstringEnd

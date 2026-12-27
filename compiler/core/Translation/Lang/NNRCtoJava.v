@@ -213,6 +213,8 @@ Section NNRCtoJava.
                      | OpFloatBagMin => mk_java_unary_op0 "float_list_min" e1
                      | OpFloatBagMax =>  mk_java_unary_op0 "float_list_max" e1
                      | OpFloatMean => mk_java_unary_op0 "float_list_mean" e1
+                     (* No Java runtime function yet: javac rejects the code *)
+                     | OpGroupSum _ _ _ => mk_java_unary_op0 "groupSum_unsupported" e1
                      | OpForeignUnary fu
                        => foreign_to_java_unary_op i eol quotel fu e1
                      end in
@@ -234,6 +236,8 @@ Section NNRCtoJava.
                      | OpBagMax =>  mk_java_binary_op0 "bag_max" e1 e2
                      | OpBagNth =>  mk_java_binary_op0 "bag_nth" e1 e2
                      | OpContains =>  mk_java_binary_op0 "contains" e1 e2
+                     (* No Java runtime function yet: javac rejects the code *)
+                     | OpBagLookup _ => mk_java_binary_op0 "bagLookup_unsupported" e1 e2
                      | OpStringConcat => mk_java_binary_op0 "stringConcat" e1 e2
                      | OpStringJoin => mk_java_binary_op0 "stringJoin" e1 e2
                      | OpNatBinary b => mk_java_binary_op0 (nat_barithToJavaMethod b) e1 e2

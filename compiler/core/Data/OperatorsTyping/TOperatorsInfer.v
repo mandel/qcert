@@ -56,6 +56,23 @@ Section TOperatorsInfer.
     - exact None.
   Defined.
 
+  Definition tgroupsum (cn:string) (kl sl:list string) (τ:rtype) : option rtype :=
+    match tunrec τ with
+    | Some (_, τl) =>
+      if sublist_dec kl (domain τl)
+      then
+        if Forall_dec (fun s => tdot τl s = Some Nat)
+                      (fun s => equiv_dec (tdot τl s) (Some Nat)) sl
+        then Some (Coll (Rec Closed
+                            (rec_concat_sort
+                               (rec_concat_sort (rproject τl kl) (map (fun s => (s, Nat)) sl))
+                               ((cn, Nat)::nil))
+                            rec_sort_pf))
+        else None
+      else None
+    | None => None
+    end.
+
   (* destructer tactic *)
   Ltac destructer :=
     repeat progress
@@ -149,6 +166,19 @@ Section TOperatorsInfer.
           if (`τ₁ == `τ₂₀) then Some Bool else None
         | None => None
         end
+      | OpBagLookup s =>
+        match tuncoll τ₁ with
+        | Some τ₁₀ =>
+          match tunrec τ₁₀ with
+          | Some (_, τr) =>
+            match tdot τr s with
+            | Some τ => if (`τ₂ == `τ) then Some τ₁ else None
+            | None => None
+            end
+          | None => None
+          end
+        | None => None
+        end
       | OpStringConcat =>
         match (`τ₁, `τ₂) with
         | (String₀, String₀) => Some String
@@ -230,6 +260,14 @@ Section TOperatorsInfer.
       intros binf btype.
       binary_op_cases (destruct b) Case; intros; simpl in *; try destructer;
       try congruence; try solve[ erewrite Rec_pr_irrel; reflexivity ].
+      - Case "OpBagLookup"%string.
+        assert (eqr : r = Rec k τr pf)
+          by (apply rtype_fequal; symmetry; assumption).
+        subst r; unfold tunrec in H0; simpl in H0.
+        match type of H0 with
+          context [from_Rec₀ ?a ?b] => destruct (from_Rec₀ a b)
+        end.
+        discriminate.
       - Case "OpForeignBinary"%string.
         apply (foreign_operators_typing_binary_infer_complete binf H0).
     Qed.
@@ -372,6 +410,11 @@ Section TOperatorsInfer.
         | Coll₀ Float₀ => Some Float
         | _ => None
         end
+      | OpGroupSum cn kl sl =>
+        match tuncoll τ₁ with
+        | Some τ₁₀ => tgroupsum cn kl sl τ₁₀
+        | None => None
+        end
       | OpForeignUnary fu =>
         foreign_operators_typing_unary_infer fu τ₁
       end.
@@ -489,6 +532,53 @@ Section TOperatorsInfer.
       constructor; auto.
     Qed.
 
+    Lemma infer_groupsum_tgroupsum {cn kl sl} {τ₁ τout} :
+      tgroupsum cn kl sl τ₁ = Some τout ->
+      unary_op_type (OpGroupSum cn kl sl) (Coll τ₁) τout.
+    Proof.
+      unfold tgroupsum; intros eqq.
+      case_eq (tunrec τ₁); [intros [k τl] eqr | intros eqr];
+        rewrite eqr in eqq; [|discriminate].
+      apply tunrec_correct in eqr.
+      destruct eqr as [pf ?]; subst.
+      destruct (sublist_dec kl (domain τl)); [|discriminate].
+      match type of eqq with
+      | context [if ?b then _ else _] => destruct b; [|discriminate]
+      end.
+      inversion eqq; subst.
+      constructor; trivial.
+    Qed.
+
+    Lemma infer_groupsum_complete {cn kl sl} {τ₁ τout} :
+      unary_op_type (OpGroupSum cn kl sl) τ₁ τout ->
+      match tuncoll τ₁ with
+      | Some τ₁₀ => tgroupsum cn kl sl τ₁₀
+      | None => None
+      end = Some τout.
+    Proof.
+      intros typ; inversion typ; subst.
+      assert (eqc: tuncoll (Coll (Rec k τl pf)) = Some (Rec k τl pf)).
+      { destruct (Rec k τl pf) as [r pfr]; simpl; f_equal; apply rtype_fequal; reflexivity. }
+      rewrite eqc.
+      assert (eqr: exists k' pf', tunrec (Rec k τl pf) = Some (k', τl) /\ pf' = pf).
+      { case_eq (tunrec (Rec k τl pf)).
+        - intros [k' τl'] eqr.
+          destruct (tunrec_correct _ _ eqr) as [pfr eqq].
+          apply Rec_inv in eqq; subst.
+          exists k', pf; split; trivial.
+        - unfold Rec, tunrec; simpl.
+          match goal with
+          | [ |- context [from_Rec₀ ?a ?b] ] => destruct (from_Rec₀ a b)
+          end; discriminate. }
+      destruct eqr as [k' [pf0 [eqr _]]].
+      unfold tgroupsum; rewrite eqr.
+      destruct (sublist_dec kl (domain τl)); [|contradiction].
+      match goal with
+      | [ |- context [if ?b then _ else _] ] => destruct b; [|contradiction]
+      end.
+      f_equal; f_equal; apply Rec_pr_irrel.
+    Qed.
+
     Lemma infer_unary_op_type_correct (u:unary_op) (τ₁ τout:rtype) :
       infer_unary_op_type u τ₁ = Some τout ->
       unary_op_type u τ₁ τout.
@@ -498,6 +588,7 @@ Section TOperatorsInfer.
            infer_orderby_tunrec infer_singleton_tsingleton : qcert.
       unary_op_cases (case_eq u) Case; intros; simpl in *; destructer; unfold olift in *; try autorewrite with type_canon in *; destructer;
         try congruence; try solve[ erewrite Rec_pr_irrel; reflexivity]; eauto 3 with qcert.
+      - apply infer_groupsum_tgroupsum; assumption.
       - constructor; apply foreign_operators_typing_unary_infer_correct;
         apply H0.
     Qed.
@@ -508,7 +599,13 @@ Section TOperatorsInfer.
       subtype τout₁ τout₂.
     Proof.
       intros uinf utype.
-      unary_op_cases (destruct u) Case; inversion utype; intros; simpl in *; destructer; unfold tunrecdot, tunrecremove, tunrecproject, tsingleton in *; destructer; try solve[ erewrite Rec_pr_irrel; reflexivity ].
+      unary_op_cases (destruct u) Case;
+        try solve [match goal with
+                   | [ |- subtype _ _ ] => idtac
+                   end;
+                   apply infer_groupsum_complete in utype; simpl in uinf;
+                   rewrite uinf in utype; inversion utype; reflexivity];
+        inversion utype; intros; simpl in *; destructer; unfold tunrecdot, tunrecremove, tunrecproject, tsingleton in *; destructer; try solve[ erewrite Rec_pr_irrel; reflexivity ].
       - repeat econstructor. (* Handles subtype part of the proof for Left *)
       - repeat econstructor. (* Handles subtype part of the proof for Right *)
       - inversion H.         (* Handles subtype part of the proof for Unbrand *)
@@ -523,7 +620,10 @@ Section TOperatorsInfer.
       ~ unary_op_type u τ₁ τout.
     Proof.
       intros uinf utype.
-      unary_op_cases (destruct u) Case; inversion utype; intros; simpl in *; destructer; unfold tunrecdot, tunrecremove, tunrecproject, tunrecsortable, tsingleton in *; destructer; try congruence; try solve[ erewrite Rec_pr_irrel; reflexivity ].
+      unary_op_cases (destruct u) Case;
+        try solve [apply infer_groupsum_complete in utype; simpl in uinf;
+                   rewrite uinf in utype; discriminate];
+        inversion utype; intros; simpl in *; destructer; unfold tunrecdot, tunrecremove, tunrecproject, tunrecsortable, tsingleton in *; destructer; try congruence; try solve[ erewrite Rec_pr_irrel; reflexivity ].
       - Case "OpForeignUnary"%string.
         inversion utype.
         apply (foreign_operators_typing_unary_infer_complete uinf H1).

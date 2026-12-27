@@ -117,6 +117,22 @@ Section TOperatorsInferSub.
                      let τ := τ₁ ⊔ τ₂' in
                      (Bool, τ, Coll τ))
                   (tuncoll τ₂)
+      | OpBagLookup s =>
+        match tuncoll τ₁ with
+        | Some τ₁₀ =>
+          match tunrec τ₁₀ with
+          | Some (_, τr) =>
+            match tdot τr s with
+            | Some τ =>
+              if subtype_dec τ₂ τ
+              then Some (τ₁, τ₁, τ)
+              else None
+            | None => None
+            end
+          | None => None
+          end
+        | None => None
+        end
       | OpStringConcat =>
         match subtype_dec τ₁ String, subtype_dec τ₂ String with
         | left _, left _ => Some (String, String, String)
@@ -275,6 +291,12 @@ Section TOperatorsInferSub.
         if subtype_dec τ₁ (Coll Float)
         then Some (Float, Coll Float)
         else None
+      | OpGroupSum cn kl sl =>
+        let τ₁' := τ₁ ⊔ (Coll ⊥) in
+        match (tuncoll τ₁') with
+        | Some τ₁₀ => lift (fun τ => (τ, τ₁')) (tgroupsum cn kl sl τ₁₀)
+        | None => None
+        end
       | OpForeignUnary fu =>
         foreign_operators_typing_unary_infer_sub fu τ₁
       end.

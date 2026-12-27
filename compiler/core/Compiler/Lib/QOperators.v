@@ -115,6 +115,8 @@ Module QOperators(runtime:CompilerRuntime).
       := UnaryOperators.OpFloatBagMax.
     Definition opfloatmean : op 
       := UnaryOperators.OpFloatMean.
+    Definition opgroupsum (cn:String.string) (kl sl:list String.string) : op
+      := UnaryOperators.OpGroupSum cn kl sl.
 
   (* Note that foreign operators should be encapuslated and 
      exported as part of the model *)
@@ -192,6 +194,8 @@ Module QOperators(runtime:CompilerRuntime).
       := BinaryOperators.OpBagNth.
     Definition opcontains : op 
       := BinaryOperators.OpContains.
+    Definition opbaglookup (s:String.string) : op
+      := BinaryOperators.OpBagLookup s.
     Definition opstringconcat : op 
       := BinaryOperators.OpStringConcat.
     Definition opstringjoin : op 
