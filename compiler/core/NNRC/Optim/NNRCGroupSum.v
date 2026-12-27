@@ -18,8 +18,8 @@
       ... natsum(flatten(for r in t.g do f)) ... count(t.g) ... t.k ...
     ~>
     for t in groupsum[count$; ks; sum$0...]
-               (for t in s do project[ks](t)
-                              + [sum$0: let r = t in natsum(f)] + ...) do
+               (for t in s do ... + ([sum$0: let r = t in natsum(f)]
+                                     + ([k2: t.k2] + [k1: t.k1]))) do
       ... t.sum$0 ... t.count$ ... t.k ...
 
     where [f] has no other free variable than [r], [k] is a key, and [t] is
@@ -29,6 +29,7 @@
 
 Require Import String.
 Require Import List.
+Require Import Permutation.
 Require Import Bool.
 Require Import BinInt.
 Require Import EquivDec.
@@ -180,6 +181,21 @@ Section NNRCGroupSum.
           end
       end.
 
+    (** The keys of a row, read field by field.  Each new field is
+        concatenated on the left. *)
+    Definition group_sum_key_item (t:var) (k:string) : nnrc :=
+      NNRCUnop (OpRec k) (NNRCUnop (OpDot k) (NNRCVar t)).
+
+    Definition group_sum_keys (t:var) (kl:list string) : nnrc :=
+      match kl with
+      | nil => NNRCConst (drec nil)
+      | k :: kl' =>
+        fold_left
+          (fun acc k' =>
+             NNRCBinop OpRecConcat (group_sum_key_item t k') acc)
+          kl' (group_sum_key_item t k)
+      end.
+
     (** One row for the grouping operator: the keys of the row, and for each
         sum its value on that row *)
     Definition group_sum_row
@@ -188,11 +204,12 @@ Section NNRCGroupSum.
       fold_left
         (fun acc na =>
            NNRCBinop
-             OpRecConcat acc
+             OpRecConcat
              (NNRCUnop (OpRec (fst na))
                        (NNRCLet (fst (snd na)) (NNRCVar t)
-                                (NNRCUnop OpNatSum (snd (snd na))))))
-        naggs (NNRCUnop (OpRecProject kl) (NNRCVar t)).
+                                (NNRCUnop OpNatSum (snd (snd na)))))
+             acc)
+        naggs (group_sum_keys t kl).
 
     Definition group_sum_names (n:nat) : list string :=
       map (fun i => append "sum$" (nat_to_string10 i)) (seq 0 n).
@@ -507,19 +524,134 @@ Section NNRCGroupSum.
     - rewrite IHl; trivial.
   Qed.
 
-  (* adding the fields one by one *)
-  Lemma group_sum_fold_concat {A B} (f:B -> string*A) l acc :
+  (* adding new fields one by one, each on the left *)
+  Lemma group_sum_fold_concat {A B} (f:B -> string*A) l : forall acc,
     is_list_sorted ODT_lt_dec (domain acc) = true ->
-    fold_left (fun a x => rec_concat_sort a (f x :: nil)) l acc
+    NoDup (domain acc ++ domain (map f l)) ->
+    fold_left (fun a x => rec_concat_sort (f x :: nil) a) l acc
     = rec_concat_sort acc (map f l).
   Proof.
-    revert acc.
-    induction l as [|x l IHl]; simpl; intros acc sorted.
+    induction l as [|x l IHl]; cbn [fold_left map]; intros acc sorted nd.
     - rewrite rec_concat_sort_nil_r, sort_sorted_is_id; trivial.
-    - rewrite IHl by (eapply rec_concat_sort_sorted; reflexivity).
-      unfold rec_concat_sort.
-      rewrite rec_sort_rec_sort_app1, <- app_assoc.
-      reflexivity.
+    - change (domain (f x :: map f l))
+        with (fst (f x) :: domain (map f l)) in nd.
+      assert (nd':NoDup (fst (f x) :: domain acc ++ domain (map f l))).
+      { eapply Permutation_NoDup; [ |exact nd].
+        symmetry; apply Permutation_middle. }
+      inversion nd' as [|? ? nin ndr]; subst.
+      assert (ndx:NoDup (domain (acc ++ (f x :: nil)))).
+      { rewrite domain_app.
+        eapply Permutation_NoDup; [apply Permutation_app_comm| ].
+        constructor.
+        - intros inn; apply nin; apply in_or_app; auto.
+        - eapply NoDup_app_inv; exact ndr. }
+      rewrite (drec_concat_sort_app_comm (f x :: nil) acc).
+      + rewrite IHl.
+        * unfold rec_concat_sort.
+          rewrite rec_sort_rec_sort_app1, <- app_assoc.
+          reflexivity.
+        * eapply rec_concat_sort_sorted; reflexivity.
+        * eapply Permutation_NoDup; [ |exact nd].
+          change (fst (f x) :: domain (map f l))
+            with (((fst (f x))::nil) ++ domain (map f l)).
+          rewrite app_assoc.
+          apply Permutation_app_tail.
+          change ((fst (f x))::nil) with (domain (f x :: nil)).
+          rewrite <- domain_app.
+          apply dom_perm.
+          apply rec_sort_perm; trivial.
+      + constructor; [ |eapply NoDup_app_inv; exact ndr].
+        intros inn; apply nin; apply in_or_app; auto.
+  Qed.
+
+  (* projecting a record on some of its fields *)
+  Lemma group_sum_rproject_fields {A} (F:string -> A) (r:list (string*A)) :
+    forall kl,
+      NoDup (domain r) ->
+      sublist kl (domain r) ->
+      (forall k, In k kl -> edot r k = Some (F k)) ->
+      rproject r kl = map (fun k => (k, F k)) kl.
+  Proof.
+    induction r as [|[a v] r IHr]; intros kl nd subl look.
+    - inversion subl; subst; reflexivity.
+    - cbn [domain map fst] in nd, subl.
+      inversion nd as [|? ? nin ndr]; subst.
+      (* a field is read in the tail first *)
+      assert (cons:forall k,
+                 edot ((a,v)::r) k
+                 = match edot r k with
+                   | Some w => Some w
+                   | None => edot ((a,v)::nil) k
+                   end)
+        by (intros; apply (assoc_lookupr_app ((a,v)::nil) r)).
+      assert (tail:forall kl',
+                 sublist kl' (domain r) ->
+                 (forall k, In k kl' -> In k kl) ->
+                 rproject r kl' = map (fun k => (k, F k)) kl').
+      { intros kl' subl' inn.
+        apply IHr; trivial.
+        intros k ink.
+        specialize (look k (inn _ ink)).
+        rewrite cons in look.
+        destruct (edot r k) eqn:eqr; [exact look| ].
+        assert (inr:In k (domain r)) by (eapply sublist_In; eauto).
+        destruct (in_dom_lookupr r k ODT_eqdec inr) as [w eqw].
+        assert (some:edot r k = Some w) by exact eqw.
+        congruence. }
+      unfold rproject; cbn [filter fst]; fold (rproject r kl).
+      inversion subl; subst.
+      + assert (eqa:F a = v).
+        { specialize (look a (or_introl eq_refl)).
+          rewrite cons, (group_sum_edot_nin r a nin) in look.
+          unfold edot in look; cbn [assoc_lookupr] in look.
+          destruct (ODT_eqdec a a) as [_|bad]; [ |elim bad; reflexivity].
+          congruence. }
+        destruct (in_dec string_dec a (a :: l1)) as [_|bad];
+          [ |elim bad; simpl; auto].
+        cbn [map]; rewrite eqa; f_equal.
+        assert (skip:rproject r (a :: l1) = rproject r l1).
+        { unfold rproject.
+          apply filter_ext_in; intros [b w] inb; cbn [fst].
+          assert (a <> b)
+            by (intros ?; subst; apply nin; apply (in_map fst) in inb;
+                exact inb).
+          destruct (in_dec string_dec b (a :: l1)) as [i|ni];
+            destruct (in_dec string_dec b l1) as [i'|ni']; trivial.
+          - destruct i; [congruence|contradiction].
+          - elim ni; simpl; auto. }
+        rewrite skip.
+        apply tail; [assumption|intros; simpl; auto].
+      + destruct (in_dec string_dec a kl) as [ina| ].
+        * elim nin; eapply sublist_In; eauto.
+        * apply tail; auto.
+  Qed.
+
+  (* the keys of a record, added one by one *)
+  Lemma group_sum_fold_keys {A} (F:string -> A) (r:list (string*A)) k kl :
+    is_list_sorted ODT_lt_dec (domain r) = true ->
+    sublist (k :: kl) (domain r) ->
+    (forall x, In x (k :: kl) -> edot r x = Some (F x)) ->
+    fold_left (fun a x => rec_concat_sort ((x, F x)::nil) a) kl ((k, F k)::nil)
+    = rproject r (k :: kl).
+  Proof.
+    intros sorted subl look.
+    assert (nd:NoDup (domain r))
+      by (apply is_list_sorted_NoDup_strlt; exact sorted).
+    assert (eqd:domain (map (fun x => (x, F x)) kl) = kl).
+    { unfold domain; rewrite map_map; simpl; apply map_id. }
+    rewrite (group_sum_fold_concat (fun x => (x, F x))).
+    - unfold rec_concat_sort.
+      change (((k, F k) :: nil) ++ map (fun x => (x, F x)) kl)
+        with (map (fun x => (x, F x)) (k :: kl)).
+      rewrite <- (group_sum_rproject_fields F r (k :: kl) nd subl look).
+      apply sort_sorted_is_id.
+      eapply is_list_sorted_sublist; [exact sorted| ].
+      apply sublist_domain.
+      apply sublist_rproject.
+    - reflexivity.
+    - rewrite eqd.
+      change (domain ((k, F k) :: nil) ++ kl) with (k :: kl).
+      eapply sublist_NoDup; eauto.
   Qed.
 
   (** ** Grouping commutes with a map that keeps the keys *)
@@ -1397,49 +1529,44 @@ Section NNRCGroupSum.
         - exact ty.
       Qed.
 
-      (* adding the sums one by one to a typed record *)
-      Lemma group_sum_row_fold_type Γ :
-        lookup equiv_dec Γ t = Some row_type ->
-        forall l,
-          (forall n a, In (n,a) l -> In (n,a) naggs) ->
-          forall e acc sorted,
-            nnrc_type τc Γ e (Rec Closed acc sorted) ->
-            exists pf',
-              nnrc_type
-                τc Γ
-                (fold_left
-                   (fun x na => NNRCBinop OpRecConcat x (group_sum_item t na))
-                   l e)
-                (Rec Closed
-                     (fold_left
-                        (fun a na => rec_concat_sort a ((fst na, Nat)::nil))
-                        l acc) pf').
+      (* adding fields one by one, on the left of a typed record *)
+      Lemma group_sum_row_fold_type {B} (item:B -> nnrc) (fld:B -> string*rtype)
+            Γ (l:list B) :
+        (forall x,
+            In x l ->
+            forall pfx,
+              nnrc_type τc Γ (item x) (Rec Closed (fld x :: nil) pfx)) ->
+        forall e acc sorted,
+          nnrc_type τc Γ e (Rec Closed acc sorted) ->
+          exists pf',
+            nnrc_type
+              τc Γ
+              (fold_left (fun a x => NNRCBinop OpRecConcat (item x) a) l e)
+              (Rec Closed
+                   (fold_left (fun a x => rec_concat_sort (fld x :: nil) a)
+                              l acc) pf').
       Proof.
-        intros look.
-        induction l as [|[n a] l IHl];
-          intros sub e acc sorted tye; cbn [fold_left fst].
+        induction l as [|x l IHl];
+          intros items e acc sorted tye; cbn [fold_left].
         - exists sorted; exact tye.
-        - apply (IHl (fun n' a' inn => sub n' a' (or_intror inn))
-                     _ _ (rec_concat_sort_sorted acc ((n,Nat)::nil) _ eq_refl)).
-          assert (pfn:is_list_sorted
-                        ODT_lt_dec (domain ((n,Nat)::nil)) = true)
-            by reflexivity.
-          assert (tyi:=group_sum_item_type
-                         Γ n a look (sub n a (or_introl eq_refl)) pfn).
+        - assert (pfx:is_list_sorted
+                        ODT_lt_dec (domain (fld x :: nil)) = true)
+            by (destruct (fld x); reflexivity).
+          assert (tyi:=items x (or_introl eq_refl) pfx).
+          apply (IHl (fun y iny => items y (or_intror iny))
+                     _ _ (rec_concat_sort_sorted (fld x :: nil) acc _ eq_refl)).
           unfold nnrc_type in *; cbn [nnrc_to_nnrc_base] in *.
-          econstructor; [ |exact tye|exact tyi].
+          econstructor; [ |exact tyi|exact tye].
           econstructor; reflexivity.
       Qed.
 
-      Lemma group_sum_row_type Γ :
+      (* the keys of a typed row *)
+      Lemma group_sum_keys_type Γ :
         lookup equiv_dec Γ t = Some row_type ->
         sublist kl (domain τl) ->
         exists pf',
-          nnrc_type τc Γ (group_sum_row t kl naggs)
-                    (Rec Closed
-                         (rec_concat_sort
-                            (rproject τl kl)
-                            (map (fun na => (fst na, Nat)) naggs)) pf').
+          nnrc_type τc Γ (group_sum_keys t kl)
+                    (Rec Closed (rproject τl kl) pf').
       Proof.
         intros look subl.
         assert (projsorted:
@@ -1447,15 +1574,94 @@ Section NNRCGroupSum.
         { apply (is_list_sorted_sublist pf).
           apply sublist_domain.
           apply sublist_rproject. }
+        set (F := fun x => match edot τl x with
+                           | Some τx => τx
+                           | None => Nat
+                           end).
+        assert (reads:forall x, In x kl -> edot τl x = Some (F x)).
+        { intros x inx.
+          assert (inτ:In x (domain τl)) by (eapply sublist_In; eauto).
+          destruct (in_dom_lookupr τl x ODT_eqdec inτ) as [τx eqx].
+          assert (some:edot τl x = Some τx) by exact eqx.
+          unfold F; rewrite some; reflexivity. }
+        assert (items:
+                  forall x,
+                    In x kl ->
+                    forall pfx,
+                      nnrc_type τc Γ (group_sum_key_item t x)
+                                (Rec Closed ((x, F x)::nil) pfx)).
+        { intros x inx pfx.
+          unfold group_sum_key_item, nnrc_type; cbn [nnrc_to_nnrc_base].
+          econstructor; [apply type_OpRec| ].
+          econstructor; [econstructor; apply reads; exact inx| ].
+          econstructor; exact look. }
+        destruct kl as [|x kl'].
+        - assert (eqp:rproject τl nil = nil).
+          { clear; induction τl as [|a l IHl]; [reflexivity|exact IHl]. }
+          revert projsorted; rewrite eqp; intros projsorted.
+          exists projsorted.
+          unfold group_sum_keys, nnrc_type; cbn [nnrc_to_nnrc_base].
+          econstructor.
+          apply dtrec_full; constructor.
+        - assert (firstsorted:
+                    is_list_sorted ODT_lt_dec (domain ((x, F x)::nil)) = true)
+            by reflexivity.
+          rewrite <- (group_sum_fold_keys F τl x kl' pf subl reads)
+            in projsorted |- *.
+          destruct (group_sum_row_fold_type
+                      (group_sum_key_item t) (fun y => (y, F y)) Γ kl'
+                      (fun y iny => items y (or_intror iny))
+                      _ _ firstsorted (items x (or_introl eq_refl) firstsorted))
+            as [pf' ty].
+          exists pf'; exact ty.
+      Qed.
+
+      (* the keys and the sums of a row are distinct fields *)
+      Lemma group_sum_row_nodup {A} (r:list (string*A)) :
+        is_list_sorted ODT_lt_dec (domain r) = true ->
+        NoDup (map fst naggs) ->
+        (forall x, In x kl -> ~ In x (map fst naggs)) ->
+        NoDup (domain (rproject r kl) ++ map fst naggs).
+      Proof.
+        intros sorted nd disj.
+        apply NoDup_app; trivial.
+        - intros x inx.
+          apply rproject_domain_in in inx.
+          apply disj; tauto.
+        - apply is_list_sorted_NoDup_strlt.
+          eapply is_list_sorted_sublist; [exact sorted| ].
+          apply sublist_domain.
+          apply sublist_rproject.
+      Qed.
+
+      Lemma group_sum_row_type Γ :
+        lookup equiv_dec Γ t = Some row_type ->
+        sublist kl (domain τl) ->
+        NoDup (map fst naggs) ->
+        (forall x, In x kl -> ~ In x (map fst naggs)) ->
+        exists pf',
+          nnrc_type τc Γ (group_sum_row t kl naggs)
+                    (Rec Closed
+                         (rec_concat_sort
+                            (rproject τl kl)
+                            (map (fun na => (fst na, Nat)) naggs)) pf').
+      Proof.
+        intros look subl nd disj.
+        destruct (group_sum_keys_type Γ look subl) as [projsorted tykeys].
+        assert (nodup:
+                  NoDup (domain (rproject τl kl)
+                                ++ domain (map (fun na:string * (var * nnrc) =>
+                                                  (fst na, Nat)) naggs))).
+        { unfold domain at 2; rewrite map_map; cbn [fst].
+          apply group_sum_row_nodup; trivial. }
         rewrite <- (group_sum_fold_concat
                       (fun na:string * (var * nnrc) => (fst na, Nat))
-                      naggs _ projsorted).
-        apply (group_sum_row_fold_type Γ look naggs
-                 (fun n a inn => inn)
-                 _ _ projsorted).
-        unfold nnrc_type; cbn [nnrc_to_nnrc_base].
-        econstructor; [apply type_OpRecProject; exact subl| ].
-        econstructor; exact look.
+                      naggs _ projsorted nodup).
+        apply (group_sum_row_fold_type
+                 (group_sum_item t) (fun na => (fst na, Nat)) Γ naggs)
+          with (sorted := projsorted); [ |exact tykeys].
+        intros [n a] inn pfx.
+        apply group_sum_item_type; trivial.
       Qed.
 
       Context (cenv:bindings) (τenv:tbindings) (env:bindings).
@@ -1508,52 +1714,132 @@ Section NNRCGroupSum.
         rewrite eqz; reflexivity.
       Qed.
 
-      (* adding the sums one by one to a record *)
-      Lemma group_sum_row_fold_eval env0 (v:var * nnrc -> data) l :
-        (forall n a,
-            In (n,a) l ->
-            cev env0 (group_sum_item t (n,a))
-            = Some (drec ((n, v a)::nil))) ->
+      (* adding fields one by one, on the left of a record *)
+      Lemma group_sum_row_fold_eval {B} env0 (item:B -> nnrc)
+            (fld:B -> string*data) (l:list B) :
+        (forall x,
+            In x l ->
+            cev env0 (item x) = Some (drec (fld x :: nil))) ->
         forall e acc,
           cev env0 e = Some (drec acc) ->
           cev env0 (fold_left
-                      (fun x na =>
-                         NNRCBinop OpRecConcat x (group_sum_item t na))
-                      l e)
+                      (fun a x => NNRCBinop OpRecConcat (item x) a) l e)
           = Some (drec (fold_left
-                          (fun a na =>
-                             rec_concat_sort a ((fst na, v (snd na))::nil))
+                          (fun a x => rec_concat_sort (fld x :: nil) a)
                           l acc)).
       Proof.
-        induction l as [|[n a] l IHl];
-          intros items e acc eqe; cbn [fold_left fst snd].
+        induction l as [|x l IHl];
+          intros items e acc eqe; cbn [fold_left].
         - exact eqe.
         - apply IHl; [intros; apply items; simpl; auto| ].
-          assert (eqi:=items n a (or_introl eq_refl)).
+          assert (eqi:=items x (or_introl eq_refl)).
           cbn [nnrc_to_nnrc_base nnrc_core_eval].
           rewrite eqe, eqi.
           reflexivity.
       Qed.
 
+      (* a typed row is a sorted record with the fields of its type *)
+      Lemma group_sum_typed_record r :
+        drec r ▹ row_type ->
+        is_list_sorted ODT_lt_dec (domain r) = true
+        /\ sublist (domain τl) (domain r).
+      Proof.
+        intros typ.
+        split.
+        - assert (dn:data_normalized brand_relation_brands (drec r))
+            by (eapply data_type_normalized; eassumption).
+          inversion dn; assumption.
+        - invcs typ.
+          rtype_equalizer; subst.
+          match goal with
+          | [F:Forall2 _ r ?rl, S:sublist τl ?rl |- _] =>
+            assert (eqd:domain r = domain rl);
+              [ |rewrite eqd; apply sublist_domain; exact S]
+          end.
+          match goal with
+          | [F:Forall2 _ r _ |- _] => revert F
+          end.
+          clear; intros F.
+          induction F as [|x y l l' xy F IH]; [reflexivity| ].
+          destruct xy as [eqxy _]; simpl; rewrite eqxy, IH; reflexivity.
+      Qed.
+
+      Lemma group_sum_keys_eval r :
+        drec r ▹ row_type ->
+        sublist kl (domain τl) ->
+        cev ((t, drec r)::env) (group_sum_keys t kl)
+        = Some (drec (rproject r kl)).
+      Proof.
+        intros typ subl.
+        destruct (group_sum_typed_record r typ) as [sorted subτ].
+        assert (subr:sublist kl (domain r))
+          by (etransitivity; eassumption).
+        set (F := fun x => match edot r x with
+                           | Some d => d
+                           | None => dunit
+                           end).
+        assert (reads:forall x, In x kl -> edot r x = Some (F x)).
+        { intros x inx.
+          assert (inr:In x (domain r)) by (eapply sublist_In; eauto).
+          destruct (in_dom_lookupr r x ODT_eqdec inr) as [d eqx].
+          assert (some:edot r x = Some d) by exact eqx.
+          unfold F; rewrite some; reflexivity. }
+        assert (items:
+                  forall x,
+                    In x kl ->
+                    cev ((t, drec r)::env) (group_sum_key_item t x)
+                    = Some (drec ((x, F x)::nil))).
+        { intros x inx.
+          unfold group_sum_key_item;
+            cbn [nnrc_to_nnrc_base nnrc_core_eval lookup].
+          match goal with
+          | |- context [if ?c then _ else _] =>
+            destruct c as [_|bad]; [ |destruct bad; reflexivity]
+          end.
+          cbn [olift unary_op_eval].
+          rewrite (reads x inx); reflexivity. }
+        destruct kl as [|x kl'].
+        - assert (eqp:rproject r nil = nil).
+          { clear; induction r as [|a l IHl]; [reflexivity|exact IHl]. }
+          rewrite eqp; reflexivity.
+        - rewrite <- (group_sum_fold_keys F r x kl' sorted subr reads).
+          exact (group_sum_row_fold_eval
+                   ((t, drec r)::env) (group_sum_key_item t)
+                   (fun y => (y, F y)) kl'
+                   (fun y iny => items y (or_intror iny))
+                   _ _ (items x (or_introl eq_refl))).
+      Qed.
+
       Lemma group_sum_row_eval r :
         drec r ▹ row_type ->
+        sublist kl (domain τl) ->
+        NoDup (map fst naggs) ->
+        (forall x, In x kl -> ~ In x (map fst naggs)) ->
         cev ((t, drec r)::env) (group_sum_row t kl naggs)
         = Some (group_sum_row_data (drec r)).
       Proof.
-        intros typ.
-        assert (sorted:is_list_sorted ODT_lt_dec
-                                      (domain (rproject r kl)) = true).
-        { assert (dn:data_normalized brand_relation_brands (drec r))
-            by (eapply data_type_normalized; eassumption).
-          inversion dn; subst.
-          eapply is_list_sorted_sublist; [eassumption| ].
+        intros typ subl nd disj.
+        destruct (group_sum_typed_record r typ) as [sorted _].
+        assert (projsorted:is_list_sorted ODT_lt_dec
+                                          (domain (rproject r kl)) = true).
+        { eapply is_list_sorted_sublist; [exact sorted| ].
           apply sublist_domain.
           apply sublist_rproject. }
         unfold group_sum_row_data.
+        assert (nodup:
+                  NoDup (domain (rproject r kl)
+                                ++ domain
+                                (map (fun na:string * (var * nnrc) =>
+                                        (fst na,
+                                         dnat (group_sum_value (snd na)
+                                                               (drec r))))
+                                     naggs))).
+        { unfold domain at 2; rewrite map_map; cbn [fst].
+          apply group_sum_row_nodup; trivial. }
         rewrite <- (group_sum_fold_concat
                       (fun na:string * (var * nnrc) =>
                          (fst na, dnat (group_sum_value (snd na) (drec r))))
-                      naggs _ sorted).
+                      naggs _ projsorted nodup).
         assert (items:
                   forall n a,
                     In (n,a) naggs ->
@@ -1592,19 +1878,12 @@ Section NNRCGroupSum.
           cbn [group_sum_bag] in rv.
           cbn [unary_op_eval lift_oncoll].
           rewrite rv; reflexivity. }
-        assert (acc:
-                  cev ((t, drec r)::env)
-                      (NNRCUnop (OpRecProject kl) (NNRCVar t))
-                  = Some (drec (rproject r kl))).
-        { cbn [nnrc_to_nnrc_base nnrc_core_eval lookup].
-          match goal with
-          | |- context [if ?c then _ else _] =>
-            destruct c as [_|bad]; [reflexivity|destruct bad; reflexivity]
-          end. }
-        exact (group_sum_row_fold_eval
-                 ((t, drec r)::env)
-                 (fun a => dnat (group_sum_value a (drec r)))
-                 naggs items _ _ acc).
+        apply (group_sum_row_fold_eval
+                 ((t, drec r)::env) (group_sum_item t)
+                 (fun na => (fst na, dnat (group_sum_value (snd na) (drec r))))
+                 naggs).
+        - intros [n a] inn; apply items; exact inn.
+        - apply group_sum_keys_eval; assumption.
       Qed.
 
       (* the column of a sum, on typed rows *)
@@ -1743,7 +2022,8 @@ Section NNRCGroupSum.
         { cbn [lookup].
           destruct (equiv_dec t t) as [_|bad];
             [reflexivity|destruct bad; reflexivity]. }
-        destruct (group_sum_row_type τcenv t kl naggs naggs_ok _ lookrow subl)
+        destruct (group_sum_row_type τcenv t kl naggs naggs_ok _ lookrow subl
+                                     nd kl_nnaggs)
           as [pfrow tyrow].
         assert (kl_sorted:is_list_sorted ODT_lt_dec kl = true)
           by (eapply is_list_sorted_sublist; [exact pf|exact subl]).
@@ -1876,12 +2156,14 @@ Section NNRCGroupSum.
             destruct (records d) as [r ?]; [apply sub; simpl; auto| ].
             subst d.
             unfold h.
-            rewrite (group_sum_row_eval τcenv t kl naggs naggs_ok
-                                        cenv env cenv_ok r).
-            - rewrite IH by (intros; apply sub; simpl; auto).
-              reflexivity.
-            - rewrite Forall_forall in typl.
+            assert (typr:drec r ▹ Rec k τl pf).
+            { rewrite Forall_forall in typl.
               apply typl; apply sub; simpl; auto. }
+            rewrite (group_sum_row_eval τcenv t kl naggs naggs_ok
+                                        cenv env cenv_ok r
+                                        typr subl nd kl_nnaggs).
+            rewrite IH by (intros; apply sub; simpl; auto).
+            reflexivity. }
           cbn [nnrc_to_nnrc_base nnrc_core_eval].
           rewrite eqs.
           rewrite (eqm l) by auto.
@@ -2080,20 +2362,29 @@ Section NNRCGroupSum.
     Definition group_sum_ex (T:nnrc) (body:nnrc) : nnrc :=
       NNRCFor "t" (NNRCGroupBy "g" ("a" :: "b" :: nil) T) body.
 
+    (* the row of the operator: the keys read field by field, and the sums,
+       each new field on the left *)
+    Definition group_sum_ex_row_loop : nnrc :=
+      concat
+        (rec1 "sum$1" (NNRCLet "r" (V "t") (natsum group_sum_ex_y)))
+        (concat
+           (rec1 "sum$0" (NNRCLet "r" (V "t") (natsum group_sum_ex_x)))
+           (concat (rec1 "b" (dot "b" (V "t")))
+                   (rec1 "a" (dot "a" (V "t"))))).
+
+    Example group_sum_row_two_keys_two_sums :
+      group_sum_row "t" ("a" :: "b" :: nil)
+                    (("sum$0", ("r", group_sum_ex_x))
+                       :: ("sum$1", ("r", group_sum_ex_y)) :: nil)
+      = group_sum_ex_row_loop.
+    Proof. reflexivity. Qed.
+
     Definition group_sum_ex_rewritten (T:nnrc) : nnrc :=
       NNRCFor
         "t"
         (NNRCUnop
            (OpGroupSum "count$" ("a" :: "b" :: nil) ("sum$0" :: "sum$1" :: nil))
-           (NNRCFor
-              "t" T
-              (concat
-                 (concat
-                    (NNRCUnop (OpRecProject ("a" :: "b" :: nil)) (V "t"))
-                    (rec1 "sum$0"
-                          (NNRCLet "r" (V "t") (natsum group_sum_ex_x))))
-                 (rec1 "sum$1"
-                       (NNRCLet "r" (V "t") (natsum group_sum_ex_y))))))
+           (NNRCFor "t" T group_sum_ex_row_loop))
         (concat
            (rec1 "k1" (dot "a" (V "t")))
            (concat
