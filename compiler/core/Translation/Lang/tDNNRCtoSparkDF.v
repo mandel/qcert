@@ -287,6 +287,7 @@ Section tDNNRCtoSparkDF.
     | OpBagMin => l ++ ".diff(" ++ l ++ ".diff(" ++ r ++ "))" (* l1 ⊖ (l1 ⊖ l2) Can't make recursive calls, but AMinus is weird anyways... *)
     | OpBagNth => prefix "bagNth"
     | OpContains => prefix "AContains" (* left argument is the element, right element is the collection *)
+    | OpBagLookup _ => "BAGLOOKUP???"
     | OpStringConcat => infix "+" (* string concat *)
     | OpStringJoin => prefix "AStringJoin" (* left argument is the element, right element is the collection *)
     | OpNatBinary NatDiv => infix "/"
