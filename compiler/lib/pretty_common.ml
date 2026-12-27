@@ -470,6 +470,11 @@ let pretty_unary_op p sym callb ff u a =
   | OpFloatMean -> pretty_unary_exp sym callb "Favg" ff a
   | OpFloatBagMin -> pretty_unary_exp sym callb "Flist_min" ff a
   | OpFloatBagMax -> pretty_unary_exp sym callb "Flist_max" ff a
+  | OpGroupSum (cn,kl,sl) ->
+      let op =
+        "groupsum[" ^ cn ^ "; " ^ (String.concat "," kl) ^ "; " ^ (String.concat "," sl) ^ "]"
+      in
+      pretty_unary_exp sym callb op ff a
   | OpForeignUnary fu -> pretty_foreign_unary_op p sym callb ff (Obj.magic fu) a
   end
 
