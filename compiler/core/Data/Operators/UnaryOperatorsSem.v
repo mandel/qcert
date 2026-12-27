@@ -27,6 +27,7 @@ Require Import Iterators.
 Require Import RecOperators.
 Require Import OperatorsUtils.
 Require Import SortBy.
+Require Import GroupBy.
 Require Export UnaryOperators.
 
 Section UnaryOperatorsSem.
@@ -222,6 +223,11 @@ Section UnaryOperatorsSem.
       lift_oncoll lifted_fmin d
     | OpFloatBagMax =>
       lift_oncoll lifted_fmax d
+    | OpGroupSum cn kl sl =>
+      match d with
+      | dcoll l => lift dcoll (group_sum cn kl sl l)
+      | _ => None
+      end
     | OpForeignUnary fu => foreign_operators_unary_interp h fu d
     end.
 
@@ -387,6 +393,13 @@ Section UnaryOperatorsSem.
       intros ll; apply some_lift in ll.
       destruct ll; subst.
       qeauto.
+    - Case "OpGroupSum"%string.
+      destruct d; simpl; try discriminate.
+      intros ll; apply some_lift in ll.
+      destruct ll as [l' eql ?]; subst.
+      intros dn; inversion dn; subst.
+      constructor.
+      eapply data_normalized_group_sum; eauto.
     - Case "OpForeignUnary"%string.
       intros eqq dn.
       eapply foreign_operators_unary_normalized in eqq; eauto.
