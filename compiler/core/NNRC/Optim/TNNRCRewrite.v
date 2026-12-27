@@ -2103,6 +2103,191 @@ Section TNNRCRewrite.
       + assumption.
   Qed.
 
+  (** ** Filtered loops as loops over a lookup *)
+
+  (** The type of the elements, from the type of [y.s] and of [v]. *)
+  Lemma for_lookup_type τcenv τenv (y:var) s (v:nnrc) τ₁ :
+    ~ In y (nnrc_free_vars v) ->
+    (exists τ, nnrc_type τcenv ((y,τ₁)::τenv) (NNRCUnop (OpDot s) (NNRCVar y)) τ
+               /\ nnrc_type τcenv ((y,τ₁)::τenv) v τ) ->
+    exists τ κ τr pf,
+      τ₁ = Rec κ τr pf /\ tdot τr s = Some τ /\ nnrc_type τcenv τenv v τ.
+  Proof.
+    intros nin [τ [Hd Hv]].
+    apply (@nnrc_type_remove_free_env _ τcenv nil y τ₁ τenv v τ nin) in Hv.
+    unfold nnrc_type in Hd; simpl in Hd.
+    inversion Hd; subst.
+    match goal with H: unary_op_type (OpDot _) _ _ |- _ => inversion H; subst end.
+    match goal with H: nnrc_core_type _ _ (NNRCVar _) _ |- _ => inversion H; subst end.
+    simpl in *.
+    match goal with
+    | H: (if ?c then Some _ else _) = Some _ |- _ =>
+      destruct c; [inversion H; subst|congruence]
+    end.
+    do 4 eexists; eauto.
+  Qed.
+
+  (** The typed core of the two laws below: the type is what makes the value
+      looked up computable, even when the bag is empty. *)
+  Lemma tnnrc_flatten_for_if_lookup_aux (y:var) s (b t e v:nnrc) :
+    (forall h cenv env d z,
+        @nnrc_core_eval _ h cenv env (nnrc_to_nnrc_base v) = Some d ->
+        for_test h cenv env y t z = lookup_test s d z) ->
+    (forall τcenv τenv τ₁,
+        nnrc_type τcenv ((y,τ₁)::τenv) t Bool ->
+        exists τ κ τr pf,
+          τ₁ = Rec κ τr pf /\ tdot τr s = Some τ /\ nnrc_type τcenv τenv v τ) ->
+    tnnrc_rewrites_to
+      (NNRCUnop OpFlatten (NNRCFor y b (NNRCIf t e (NNRCConst (dcoll nil)))))
+      (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e)).
+  Proof.
+    intros Htest Htype τcenv τenv τout Ht.
+    unfold nnrc_type in Ht; simpl in Ht.
+    inversion Ht; clear Ht; subst.
+    match goal with H: unary_op_type OpFlatten _ _ |- _ => inversion H; clear H; subst end.
+    match goal with H: nnrc_core_type _ _ (NNRCFor _ _ _) _ |- _ => inversion H; clear H; subst end.
+    match goal with H: nnrc_core_type _ _ (NNRCIf _ _ _) _ |- _ => inversion H; clear H; subst end.
+    match goal with
+    | H: proj1_sig ?t1 = Coll₀ (proj1_sig ?t2) |- _ =>
+      assert (t1 = Coll t2) by (apply rtype_fequal; exact H); clear H; subst t1
+    end.
+    match goal with
+    | Hc: nnrc_core_type _ (_::_) (nnrc_to_nnrc_base t) Bool |- _ =>
+      destruct (Htype _ _ _ Hc) as [σ [κ [τr [pf [? [Hdot Hv]]]]]]; subst
+    end.
+    split.
+    - unfold nnrc_type; simpl.
+      econstructor; [apply type_OpFlatten| ].
+      econstructor; [ |eassumption].
+      econstructor; [eapply type_OpBagLookup; exact Hdot|eassumption|exact Hv].
+    - intros cenv env Hcenv Henv.
+      unfold nnrc_eval.
+      match goal with
+      | Hb: nnrc_core_type _ _ (nnrc_to_nnrc_base b) _ |- _ =>
+        destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Hb)
+          as [db [Eb Tb]]
+      end.
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Hv)
+        as [d [Ev _]].
+      dtype_inverter.
+      apply (flatten_for_if_lookup_eval _ _ _ _ _ _ _ v s _ d Eb Ev).
+      intros z _; apply Htest; exact Ev.
+  Qed.
+
+  (* ♯flatten({ if (y.s = v) then e else {} | y ∈ b })
+       ⇒ ♯flatten({ e | y ∈ lookup_s(b, v) }),   y not free in v *)
+  Lemma tnnrc_flatten_for_if_dot_eq_arrow (y:var) s (b v e:nnrc) :
+    ~ In y (nnrc_free_vars v) ->
+    tnnrc_rewrites_to
+      (NNRCUnop OpFlatten
+         (NNRCFor y b
+            (NNRCIf (NNRCBinop OpEqual (NNRCUnop (OpDot s) (NNRCVar y)) v)
+                    e (NNRCConst (dcoll nil)))))
+      (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e)).
+  Proof.
+    intros nin.
+    apply tnnrc_flatten_for_if_lookup_aux.
+    - intros; apply for_test_dot_eq; trivial.
+    - intros τcenv τenv τ₁ Ht.
+      apply (for_lookup_type τcenv τenv y s v τ₁ nin).
+      unfold nnrc_type in *; simpl in *.
+      inversion Ht; subst.
+      match goal with H: binary_op_type OpEqual _ _ _ |- _ => inversion H; subst end.
+      eauto.
+  Qed.
+
+  (* ♯flatten({ if (v = y.s) then e else {} | y ∈ b })
+       ⇒ ♯flatten({ e | y ∈ lookup_s(b, v) }),   y not free in v *)
+  Lemma tnnrc_flatten_for_if_eq_dot_arrow (y:var) s (b v e:nnrc) :
+    ~ In y (nnrc_free_vars v) ->
+    tnnrc_rewrites_to
+      (NNRCUnop OpFlatten
+         (NNRCFor y b
+            (NNRCIf (NNRCBinop OpEqual v (NNRCUnop (OpDot s) (NNRCVar y)))
+                    e (NNRCConst (dcoll nil)))))
+      (NNRCUnop OpFlatten (NNRCFor y (NNRCBinop (OpBagLookup s) b v) e)).
+  Proof.
+    intros nin.
+    apply tnnrc_flatten_for_if_lookup_aux.
+    - intros; apply for_test_eq_dot; trivial.
+    - intros τcenv τenv τ₁ Ht.
+      apply (for_lookup_type τcenv τenv y s v τ₁ nin).
+      unfold nnrc_type in *; simpl in *.
+      inversion Ht; subst.
+      match goal with H: binary_op_type OpEqual _ _ _ |- _ => inversion H; subst end.
+      eauto.
+  Qed.
+
+  (** The type of a lookup is the one of its collection. *)
+  Lemma type_OpBagLookup_inv s τ₁ τ₂ τ₃ :
+    binary_op_type (OpBagLookup s) τ₁ τ₂ τ₃ ->
+    τ₁ = τ₃ /\ exists κ τr pf, τ₁ = Coll (Rec κ τr pf) /\ tdot τr s = Some τ₂.
+  Proof.
+    intros H; inversion H; subst; split; trivial.
+    eauto.
+  Qed.
+
+  Lemma typed_lookup_test s κ τr pf τ v z :
+    tdot τr s = Some τ ->
+    data_type z (Rec κ τr pf) ->
+    lookup_test s v z <> None.
+  Proof.
+    intros Hs Hz.
+    destruct (typed_record_has_field Hs Hz) as [r [x [? Ex]]]; subst z.
+    simpl; rewrite Ex; simpl; discriminate.
+  Qed.
+
+  (* lookup_s(lookup_c(t, kc), k) ⇒ lookup_c(lookup_s(t, k), kc) *)
+  Lemma tnnrc_bag_lookup_swap_arrow (s c:string) (t k kc:nnrc) :
+    tnnrc_rewrites_to
+      (NNRCBinop (OpBagLookup s) (NNRCBinop (OpBagLookup c) t kc) k)
+      (NNRCBinop (OpBagLookup c) (NNRCBinop (OpBagLookup s) t k) kc).
+  Proof.
+    intros τcenv τenv τout Ht.
+    unfold nnrc_type in Ht; simpl in Ht.
+    inversion Ht; clear Ht; subst.
+    match goal with
+    | H1: binary_op_type (OpBagLookup s) _ _ _,
+      H2: nnrc_core_type _ _ (NNRCBinop _ _ _) _,
+      H3: nnrc_core_type _ _ (nnrc_to_nnrc_base k) _ |- _ =>
+      rename H1 into Os; rename H3 into Tk; inversion H2; clear H2; subst
+    end.
+    match goal with
+    | H1: binary_op_type (OpBagLookup c) _ _ _,
+      H2: nnrc_core_type _ _ (nnrc_to_nnrc_base t) _,
+      H3: nnrc_core_type _ _ (nnrc_to_nnrc_base kc) _ |- _ =>
+      rename H1 into Oc; rename H2 into Tt; rename H3 into Tkc
+    end.
+    destruct (type_OpBagLookup_inv _ _ _ _ Os) as [? [κ [τr [pf [? Hs]]]]]; subst.
+    destruct (type_OpBagLookup_inv _ _ _ _ Oc) as [? _]; subst.
+    split.
+    - unfold nnrc_type; simpl.
+      econstructor; [exact Oc| |exact Tkc].
+      econstructor; [exact Os|exact Tt|exact Tk].
+    - intros cenv env Hcenv Henv.
+      unfold nnrc_eval; simpl.
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Tt)
+        as [dt [Et Dt]].
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Tk)
+        as [v [Ek _]].
+      destruct (typed_nnrc_core_yields_typed_data cenv env τenv _ Hcenv Henv Tkc)
+        as [w [Ekc _]].
+      destruct (data_type_Col_inv Dt) as [l ?]; subst dt.
+      rewrite Et, Ek, Ekc; simpl.
+      assert (Hcomm: olift (fun l' => bag_lookup s l' v) (bag_lookup c l w)
+                     = olift (fun l' => bag_lookup c l' w) (bag_lookup s l v)).
+      { apply bag_lookup_comm; intros x Hx.
+        pose proof (dcoll_coll_in_inv Hx Dt) as Dx.
+        split; [eapply typed_lookup_test; eauto| ].
+        destruct (type_OpBagLookup_inv _ _ _ _ Oc) as [_ [κ' [τr' [pf' [Heq Hc]]]]].
+        apply (f_equal (@proj1_sig _ _)) in Heq.
+        assert (Heq': Rec κ τr pf = Rec κ' τr' pf')
+          by (apply rtype_fequal; simpl in *; congruence).
+        rewrite Heq' in Dx; eapply typed_lookup_test; eauto. }
+      destruct (bag_lookup c l w); destruct (bag_lookup s l v); simpl in *;
+        first [rewrite Hcomm|rewrite <- Hcomm|idtac]; reflexivity.
+  Qed.
+
 End TNNRCRewrite.
 
 Global Hint Rewrite @tsigma_to_if_arrow : nnrc_rew.

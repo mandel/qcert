@@ -117,6 +117,22 @@ Section TOperatorsInferSub.
                      let τ := τ₁ ⊔ τ₂' in
                      (Bool, τ, Coll τ))
                   (tuncoll τ₂)
+      | OpBagLookup s =>
+        match tuncoll τ₁ with
+        | Some τ₁₀ =>
+          match tunrec τ₁₀ with
+          | Some (_, τr) =>
+            match tdot τr s with
+            | Some τ =>
+              if subtype_dec τ₂ τ
+              then Some (τ₁, τ₁, τ)
+              else None
+            | None => None
+            end
+          | None => None
+          end
+        | None => None
+        end
       | OpStringConcat =>
         match subtype_dec τ₁ String, subtype_dec τ₂ String with
         | left _, left _ => Some (String, String, String)

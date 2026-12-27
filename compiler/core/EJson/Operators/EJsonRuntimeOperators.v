@@ -68,6 +68,7 @@ Section EJsonRuntimeOperators.
     | EJsonRuntimeNth : ejson_runtime_op
     | EJsonRuntimeCount : ejson_runtime_op
     | EJsonRuntimeContains : ejson_runtime_op
+    | EJsonRuntimeBagLookup : ejson_runtime_op
     | EJsonRuntimeSort : ejson_runtime_op
     | EJsonRuntimeGroupBy : ejson_runtime_op
     (* String *)
@@ -147,6 +148,7 @@ Section EJsonRuntimeOperators.
       | EJsonRuntimeNth => "nth"
       | EJsonRuntimeCount => "count"
       | EJsonRuntimeContains => "contains"
+      | EJsonRuntimeBagLookup => "bagLookup"
       | EJsonRuntimeSort => "sort"
       | EJsonRuntimeGroupBy => "groupBy"
       (* String *)
@@ -219,6 +221,7 @@ Section EJsonRuntimeOperators.
       | "nth" => Some EJsonRuntimeNth
       | "count" => Some EJsonRuntimeCount
       | "contains" => Some EJsonRuntimeContains
+      | "bagLookup" => Some EJsonRuntimeBagLookup
       | "sort" => Some EJsonRuntimeSort
       | "groupBy" => Some EJsonRuntimeGroupBy
       (* String *)
@@ -627,6 +630,22 @@ Section EJsonRuntimeOperators.
                if in_dec ejson_eq_dec d1 l
                then Some (ejbool true) else Some (ejbool false)
              | _ => None
+             end) dl
+      | EJsonRuntimeBagLookup =>
+        apply_ternary
+          (fun d1 d2 d3 =>
+             match d1, d2 with
+             | ejarray l, ejstring s =>
+               lift ejarray
+                    (lift_filter
+                       (fun y =>
+                          match ejson_is_record y with
+                          | Some r =>
+                            lift (fun x => if ejson_eq_dec x d3 then true else false)
+                                 (edot r s)
+                          | None => None
+                          end) l)
+             | _, _ => None
              end) dl
       | EJsonRuntimeSort =>
         apply_binary
