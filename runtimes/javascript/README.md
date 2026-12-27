@@ -43,6 +43,8 @@ duplicates.  The runtime keeps the version without table or index of these four
 operators (`bagLookupFilter`, `containsScan`, `distinctScan`, `groupByScan`).  It
 also keeps `groupSumScan`, which builds the groups before summing them, next to
 `groupSum`, which sums in one pass.
-`check.js` also requires the same result from both, in the same order.
+`check.js` also requires the same result from both, in the same order.  On the
+hand-written inputs of `group_sum_edges.js`, mostly outside the domain,
+`groupSum` is compared with `groupSumScan` only.
 
 The operators on periods are not covered.
