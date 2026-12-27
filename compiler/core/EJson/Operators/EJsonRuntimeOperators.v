@@ -71,6 +71,7 @@ Section EJsonRuntimeOperators.
     | EJsonRuntimeBagLookup : ejson_runtime_op
     | EJsonRuntimeSort : ejson_runtime_op
     | EJsonRuntimeGroupBy : ejson_runtime_op
+    | EJsonRuntimeGroupSum : ejson_runtime_op
     (* String *)
     | EJsonRuntimeLength : ejson_runtime_op
     | EJsonRuntimeSubstring : ejson_runtime_op
@@ -151,6 +152,7 @@ Section EJsonRuntimeOperators.
       | EJsonRuntimeBagLookup => "bagLookup"
       | EJsonRuntimeSort => "sort"
       | EJsonRuntimeGroupBy => "groupBy"
+      | EJsonRuntimeGroupSum => "groupSum"
       (* String *)
       | EJsonRuntimeLength => "length"
       | EJsonRuntimeSubstring => "substring"
@@ -224,6 +226,7 @@ Section EJsonRuntimeOperators.
       | "bagLookup" => Some EJsonRuntimeBagLookup
       | "sort" => Some EJsonRuntimeSort
       | "groupBy" => Some EJsonRuntimeGroupBy
+      | "groupSum" => Some EJsonRuntimeGroupSum
       (* String *)
       | "length" => Some EJsonRuntimeLength
       | "substring" => Some EJsonRuntimeSubstring
@@ -676,6 +679,15 @@ Section EJsonRuntimeOperators.
              | _ => None
              end) dl
       (* String *)
+      | EJsonRuntimeGroupSum =>
+        match dl with
+        | ejstring cn :: ejarray kl :: ejarray sl :: ejarray l :: nil =>
+          match of_string_list kl, of_string_list sl with
+          | Some kl, Some sl => lift ejarray (ejson_group_sum cn kl sl l)
+          | _, _ => None
+          end
+        | _ => None
+        end
       | EJsonRuntimeLength =>
         apply_unary
           (fun d =>

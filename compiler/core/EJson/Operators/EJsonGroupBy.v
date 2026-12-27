@@ -14,6 +14,7 @@
 
 Require Import List.
 Require Import String.
+Require Import ZArith.
 Require Import Utils.
 Require Import Bindings.
 Require Import ForeignEJson.
@@ -76,6 +77,39 @@ Section EJsonGroupBy.
            end) l.
 
   End tableform.
+
+  (** Grouped sums: for each group of an array of records, the key fields, the
+      sums of the given integer fields, and the number of rows *)
+  Definition ejson_group_sum_fields (sl:list string) (rows:list (@ejson foreign_ejson_model))
+    : option (list (string * (@ejson foreign_ejson_model))) :=
+    lift_map (fun s =>
+                lift (fun z => (s, ejbigint (fold_right Z.add 0%Z z)))
+                     (olift ejson_bigints
+                            (lift_map (fun j => match ejson_is_record j with
+                                                | Some r => edot r s
+                                                | None => None
+                                                end) rows))) sl.
+
+  Definition ejson_group_sum_of_group
+             (cn:string) (sl:list string) (kg : @ejson foreign_ejson_model * list ejson) : option ejson :=
+    match ejson_is_record (fst kg) with
+    | Some keys =>
+      lift (fun sums =>
+              ejobject (rec_concat_sort
+                          (rec_concat_sort keys sums)
+                          [(cn, ejbigint (Z.of_nat (List.length (snd kg))))]))
+           (ejson_group_sum_fields sl (snd kg))
+    | None => None
+    end.
+
+  Definition ejson_group_sum (cn:string) (kl sl:list string) (l:list (@ejson foreign_ejson_model))
+    : option (list ejson) :=
+    olift (lift_map (ejson_group_sum_of_group cn sl))
+          (ejson_group_by_nested_eval
+             (fun j => match ejson_is_record j with
+                       | Some r => Some (ejobject (rproject r kl))
+                       | None => None
+                       end) l).
 
 End EJsonGroupBy.
 
