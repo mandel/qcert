@@ -144,7 +144,12 @@ Section NNRCGuardLookup.
         if there is none. Such a key can change when the loop is run again,
         as the key of a join does: it has to be looked up in the collection
         itself, which is indexed once, and not in the result of the lookup of
-        a constant, which is a new collection each time. *)
+        a constant, which is a new collection each time.
+
+        The guards are the ifs and the eithers with an empty branch, on either
+        side. The condition of an if gives a key only when its else branch is
+        the empty one: otherwise the equality holds in the branch that is
+        empty. *)
     Fixpoint guard_walk (y:var) (sc:guard_scope) (lefts:list string) (b:nnrc)
       : option (string * nnrc * nnrc) :=
       match b with
@@ -175,6 +180,12 @@ Section NNRCGuardLookup.
             | Some (s, k, b1') => Some (s, k, NNRCIf c b1' b2)
             | None => None
             end
+          end
+        else if guard_empty b1
+        then
+          match guard_walk y sc lefts b2 with
+          | Some (s, k, b2') => Some (s, k, NNRCIf c b1 b2')
+          | None => None
           end
         else None
       | NNRCEither e xl b1 xr b2 =>
@@ -223,16 +234,23 @@ Section NNRCGuardLookup.
       | _ => e
       end.
 
-    (** The two ways to find an equality in an if: its condition, or an
-        equality below it. *)
+    (** The ways to find an equality in an if: its condition, or an equality
+        below the branch that is not empty. *)
     Lemma guard_walk_if_cases (y:var) (sc:guard_scope) lefts c b1 b2 s k b' :
       guard_walk y sc lefts (NNRCIf c b1 b2) = Some (s, k, b') ->
-      guard_empty b2 = true
-      /\ ((guard_cond_key y sc lefts c = Some (s, k) /\ b' = b1)
-          \/ exists b1', guard_walk y sc lefts b1 = Some (s, k, b1') /\ b' = NNRCIf c b1' b2).
+      (guard_empty b2 = true
+       /\ ((guard_cond_key y sc lefts c = Some (s, k) /\ b' = b1)
+           \/ exists b1', guard_walk y sc lefts b1 = Some (s, k, b1') /\ b' = NNRCIf c b1' b2))
+      \/ (guard_empty b1 = true
+          /\ exists b2', guard_walk y sc lefts b2 = Some (s, k, b2') /\ b' = NNRCIf c b1 b2').
     Proof.
       simpl; intros H.
-      destruct (guard_empty b2); try discriminate; split; trivial.
+      destruct (guard_empty b2).
+      2: { right.
+           destruct (guard_empty b1); try discriminate; split; trivial.
+           destruct (guard_walk y sc lefts b2) as [[[s2 k2] b2']| ]; try discriminate.
+           inversion H; subst; eauto. }
+      left; split; trivial.
       destruct (guard_cond_key y sc lefts c) as [[s1 k1]| ];
         destruct (guard_walk y sc lefts b1) as [[[s2 k2] b1']| ];
         try discriminate;
@@ -285,10 +303,11 @@ Section NNRCGuardLookup.
         destruct (guard_walk y _ lefts b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
         inversion H; subst; apply IHb2 in Hw; simpl; lia.
       - destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H)
-          as [He [[Hk Hb]|[b'' [Hw Hb]]]];
-          apply guard_empty_const in He; subst b3 b'.
+          as [[He [[Hk Hb]|[b'' [Hw Hb]]]]|[He [b'' [Hw Hb]]]];
+          apply guard_empty_const in He; subst.
         + apply guard_cond_key_size in Hk; simpl; lia.
         + apply IHb2 in Hw; simpl; lia.
+        + apply IHb3 in Hw; simpl; lia.
       - destruct (guard_empty b3).
         + destruct (string_dec v y); try discriminate.
           destruct (guard_walk y _ _ b2) as [[[s' k'] b'']| ] eqn:Hw; try discriminate.
@@ -702,10 +721,13 @@ Section NNRCGuardLookup.
       - (* if *)
         unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
         destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H)
-          as [_ [[Hk Hb]|[b'' [Hw Hb]]]]; subst b'.
+          as [[_ [[Hk Hb]|[b'' [Hw Hb]]]]|[_ [b'' [Hw Hb]]]]; subst b'.
         + split; trivial.
           eapply guard_cond_key_type; eauto.
         + destruct (IHb2 _ _ ext _ _ _ τ Hl Hy Hsc Hw) as [Tb Tk]; trivial.
+          split; trivial.
+          unfold nnrc_type; simpl; econstructor; eauto.
+        + destruct (IHb3 _ _ ext _ _ _ τ Hl Hy Hsc Hw) as [Tb Tk]; trivial.
           split; trivial.
           unfold nnrc_type; simpl; econstructor; eauto.
       - (* either *)
@@ -788,8 +810,20 @@ Section NNRCGuardLookup.
           eapply guard_column_holds; eauto.
           exact (lookup_app_scope _ _ _ _ _ Hl Hy).
       - (* if *)
-        destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H) as [He Hcases].
-        apply guard_empty_const in He; subst b3.
+        destruct (guard_walk_if_cases y sc lefts b1 b2 b3 fld k b' H)
+          as [[He Hcases]|[He [b'' [Hw Hb]]]];
+          apply guard_empty_const in He; subst.
+        2: { (* the then branch is empty *)
+          unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+          match goal with
+          | H1: nnrc_core_type _ _ (nnrc_to_nnrc_base b1) Bool |- _ =>
+            destruct (typed_nnrc_core_yields_typed_data cenv _ τenv _ Hcenv Henv H1)
+              as [w [Ew Tw]]
+          end.
+          apply data_type_Bool_inv in Tw; destruct Tw as [c Hc]; subst w.
+          simpl; rewrite Ew; simpl.
+          destruct c; [split; reflexivity| ].
+          eapply IHb3; eauto. }
         unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
         match goal with
         | H1: nnrc_core_type _ _ (nnrc_to_nnrc_base b1) Bool |- _ =>
@@ -1110,6 +1144,24 @@ Section NNRCGuardLookup.
                  "n" empty)))
       = found (NNRCUnop OpLeft (content "outer"))
               (tower (NNRCEither column "v" result "n" empty)).
+    Proof. reflexivity. Qed.
+
+    (* below a test whose then-branch is empty *)
+    Example tfor_guard_lookup_empty_then :
+      let test e :=
+          NNRCLet "z" (NNRCGetConstant "orders")
+            (NNRCIf (NNRCBinop OpLe (NNRCUnop OpCount (NNRCVar "z")) (NNRCConst (dnat 0%Z)))
+                    empty e) in
+      tfor_guard_lookup_fun
+        (loop (test (NNRCIf (NNRCBinop OpEqual column (NNRCVar "outer")) result empty)))
+      = found (NNRCVar "outer") (test result).
+    Proof. reflexivity. Qed.
+
+    (* the equality that such a test is on holds only in the empty branch: it
+       is not a key, and there is no other one below *)
+    Example tfor_guard_lookup_empty_then_no_key :
+      let e := loop (NNRCIf (NNRCBinop OpEqual column (NNRCVar "outer")) empty result) in
+      tfor_guard_lookup_fun e = e.
     Proof. reflexivity. Qed.
 
     (* a plain equality, below a let *)
