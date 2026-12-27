@@ -60,6 +60,8 @@ Section NNRCHoistLookup.
       | NNRCIf c b1 b2 =>
         if guard_empty b2
         then map (fun h => (fst h, NNRCIf c (snd h) b2)) (hoist_walk y z sc b1)
+        else if guard_empty b1
+        then map (fun h => (fst h, NNRCIf c b1 (snd h))) (hoist_walk y z sc b2)
         else nil
       | NNRCEither e xl b1 xr b2 =>
         if guard_empty b2
@@ -139,9 +141,12 @@ Section NNRCHoistLookup.
       induction b; intros sc e xr b' H; simpl in H; try contradiction.
       - apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
         inversion H; subst; apply IHb2 in Hin; simpl; lia.
-      - destruct (guard_empty b3); try contradiction.
-        apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
-        inversion H; subst; apply IHb2 in Hin; simpl; lia.
+      - destruct (guard_empty b3).
+        + apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
+          inversion H; subst; apply IHb2 in Hin; simpl; lia.
+        + destruct (guard_empty b2); try contradiction.
+          apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
+          inversion H; subst; apply IHb3 in Hin; simpl; lia.
       - destruct (guard_empty b3) eqn:He.
         + apply guard_empty_const in He; subst b3.
           apply in_app_iff in H; destruct H as [H|H].
@@ -310,14 +315,22 @@ Section NNRCHoistLookup.
           apply type_hoist; [tauto|eassumption].
       - (* if *)
         rewrite !in_app_iff in *.
-        destruct (guard_empty b3); try contradiction.
-        apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
-        inversion H; subst; inversion Ht; subst.
-        edestruct (IHb2 sc ext) as [τl [τr [Te Tb]]];
-          try exact Hin; try eassumption; try tauto.
-        exists τl; exists τr; split; trivial.
-        unfold nnrc_type; simpl; econstructor; [ |exact Tb| ];
-          (apply type_hoist; [tauto|eassumption]).
+        destruct (guard_empty b3).
+        + apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
+          inversion H; subst; inversion Ht; subst.
+          edestruct (IHb2 sc ext) as [τl [τr [Te Tb]]];
+            try exact Hin; try eassumption; try tauto.
+          exists τl; exists τr; split; trivial.
+          unfold nnrc_type; simpl; econstructor; [ |exact Tb| ];
+            (apply type_hoist; [tauto|eassumption]).
+        + destruct (guard_empty b2); try contradiction.
+          apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
+          inversion H; subst; inversion Ht; subst.
+          edestruct (IHb3 sc ext) as [τl [τr [Te Tb]]];
+            try exact Hin; try eassumption; try tauto.
+          exists τl; exists τr; split; trivial.
+          unfold nnrc_type; simpl; econstructor; [ | |exact Tb];
+            (apply type_hoist; [tauto|eassumption]).
       - (* either *)
         rewrite !in_app_iff in *.
         inversion Ht; subst.
@@ -410,7 +423,25 @@ Section NNRCHoistLookup.
           * rewrite Ew; exact (IHr u Hu).
       - (* if *)
         rewrite !in_app_iff in *.
-        destruct (guard_empty b3) eqn:He; try contradiction.
+        destruct (guard_empty b3) eqn:He.
+        2: { (* the then branch is empty *)
+          destruct (guard_empty b2) eqn:He2; try contradiction.
+          apply guard_empty_const in He2; subst b2.
+          apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
+          inversion H; subst; inversion Ht; subst.
+          match goal with
+          | H1: nnrc_core_type _ _ (nnrc_to_nnrc_base b1) Bool |- _ =>
+            destruct (typed_nnrc_core_yields_typed_data cenv _ τenv _ Hcenv Henv H1)
+              as [w [Ew Tw]]
+          end.
+          apply data_type_Bool_inv in Tw; destruct Tw as [c Hc]; subst w.
+          edestruct (IHb3 sc ext) as [IHl IHr];
+            try exact Henv; try exact Hin; try exact Er; try eassumption; try tauto.
+          split; intros u Hu; simpl.
+          - rewrite (eval_hoist _ cenv ext env y z d u b1) by tauto; rewrite Ew; simpl.
+            destruct c; [reflexivity|exact (IHl u Hu)].
+          - rewrite Ew; simpl.
+            destruct c; [reflexivity|exact (IHr u Hu)]. }
         apply guard_empty_const in He; subst b3.
         apply in_map_iff in H; destruct H as [[[e0 xr0] b0] [H Hin]].
         inversion H; subst; inversion Ht; subst.
