@@ -82,7 +82,11 @@ Section NNRCEmptyLookup.
         is met going down the lets and the guards of its body [b], and [b] with
         [z] in place of [t]. [t] is the collection of a flattened loop, or the
         value of a test that this rewrite made for a loop inside of [b]; that
-        test is then removed. *)
+        test is then removed.
+
+        The guards are the ifs and the eithers with an empty branch, on either
+        side: a test made by this rewrite has an empty then-branch, and the
+        walk goes through it to the chains below. *)
     Fixpoint empty_lookup_walk (y z:var) (sc:guard_scope) (b:nnrc) : option (nnrc * nnrc) :=
       match b with
       | NNRCUnop OpFlatten (NNRCFor n t e) =>
@@ -104,6 +108,12 @@ Section NNRCEmptyLookup.
         then
           match empty_lookup_walk y z sc b1 with
           | Some (t, b1') => Some (t, NNRCIf c b1' b2)
+          | None => None
+          end
+        else if guard_empty b1
+        then
+          match empty_lookup_walk y z sc b2 with
+          | Some (t, b2') => Some (t, NNRCIf c b1 b2')
           | None => None
           end
         else None
@@ -205,9 +215,12 @@ Section NNRCEmptyLookup.
         + right; rewrite Hb; unfold empty_lookup_guard.
           rewrite nnrc_rename_lazy_size; simpl; lia.
         + apply IHb2 in Hw; simpl; lia.
-      - simpl in H; destruct (guard_empty b3); try discriminate.
-        destruct (empty_lookup_walk y z sc b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
-        inversion H; subst; apply IHb2 in Hw; simpl; lia.
+      - simpl in H; destruct (guard_empty b3).
+        + destruct (empty_lookup_walk y z sc b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
+          inversion H; subst; apply IHb2 in Hw; simpl; lia.
+        + destruct (guard_empty b2); try discriminate.
+          destruct (empty_lookup_walk y z sc b3) as [[t0 b1']| ] eqn:Hw; try discriminate.
+          inversion H; subst; apply IHb3 in Hw; simpl; lia.
       - simpl in H; destruct (guard_empty b3).
         + destruct (empty_lookup_walk y z _ b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
           inversion H; subst; apply IHb2 in Hw; simpl; lia.
@@ -349,15 +362,23 @@ Section NNRCEmptyLookup.
             apply type_hoist; [tauto|eassumption].
       - (* if *)
         simpl in H, Hf, Hb; rewrite !in_app_iff in *.
-        destruct (guard_empty b3); try discriminate.
-        destruct (empty_lookup_walk y z sc b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
-        unfold nnrc_type in Ht; simpl in Ht.
-        inversion H; subst; inversion Ht; subst.
-        edestruct (IHb2 sc ext) as [τt [Te Tb]];
-          try exact Hw; try eassumption; try tauto.
-        exists τt; split; trivial.
-        unfold nnrc_type; simpl; econstructor; [ |exact Tb| ];
-          (apply type_hoist; [tauto|eassumption]).
+        unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
+        destruct (guard_empty b3).
+        + destruct (empty_lookup_walk y z sc b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
+          inversion H; subst.
+          edestruct (IHb2 sc ext) as [τt [Te Tb]];
+            try exact Hw; try eassumption; try tauto.
+          exists τt; split; trivial.
+          unfold nnrc_type; simpl; econstructor; [ |exact Tb| ];
+            (apply type_hoist; [tauto|eassumption]).
+        + destruct (guard_empty b2); try discriminate.
+          destruct (empty_lookup_walk y z sc b3) as [[t0 b1']| ] eqn:Hw; try discriminate.
+          inversion H; subst.
+          edestruct (IHb3 sc ext) as [τt [Te Tb]];
+            try exact Hw; try eassumption; try tauto.
+          exists τt; split; trivial.
+          unfold nnrc_type; simpl; econstructor; [ | |exact Tb];
+            (apply type_hoist; [tauto|eassumption]).
       - (* either *)
         simpl in H, Hf, Hb; rewrite !in_app_iff in *.
         unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
@@ -468,24 +489,36 @@ Section NNRCEmptyLookup.
             -- rewrite Ew; exact (IHr Hnil).
       - (* if *)
         simpl in H, Hf, Hb; rewrite !in_app_iff in *.
-        destruct (guard_empty b3) eqn:He; try discriminate.
-        apply guard_empty_const in He; subst b3.
-        destruct (empty_lookup_walk y z sc b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
-        unfold nnrc_type in Ht; simpl in Ht.
-        inversion H; subst; inversion Ht; subst.
+        unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
         match goal with
         | H1: nnrc_core_type _ _ (nnrc_to_nnrc_base b1) Bool |- _ =>
           destruct (typed_nnrc_core_yields_typed_data cenv _ τenv _ Hcenv Henv H1)
             as [w [Ew Tw]]
         end.
         apply data_type_Bool_inv in Tw; destruct Tw as [c Hc]; subst w.
-        edestruct (IHb2 sc ext) as [IHl IHr];
-          try exact Henv; try exact Hw; try exact Et; try eassumption; try tauto.
-        split; intros Hnil; simpl.
-        + rewrite (eval_hoist _ cenv ext env y z d (dcoll l) b1) by tauto; rewrite Ew; simpl.
-          destruct c; [exact (IHl Hnil)|reflexivity].
-        + rewrite Ew; simpl.
-          destruct c; [exact (IHr Hnil)|reflexivity].
+        destruct (guard_empty b3) eqn:He.
+        + apply guard_empty_const in He; subst b3.
+          destruct (empty_lookup_walk y z sc b2) as [[t0 b1']| ] eqn:Hw; try discriminate.
+          inversion H; subst.
+          edestruct (IHb2 sc ext) as [IHl IHr];
+            try exact Henv; try exact Hw; try exact Et; try eassumption; try tauto.
+          split; intros Hnil; simpl.
+          * rewrite (eval_hoist _ cenv ext env y z d (dcoll l) b1) by tauto; rewrite Ew; simpl.
+            destruct c; [exact (IHl Hnil)|reflexivity].
+          * rewrite Ew; simpl.
+            destruct c; [exact (IHr Hnil)|reflexivity].
+        + (* the then branch is empty *)
+          destruct (guard_empty b2) eqn:He2; try discriminate.
+          apply guard_empty_const in He2; subst b2.
+          destruct (empty_lookup_walk y z sc b3) as [[t0 b1']| ] eqn:Hw; try discriminate.
+          inversion H; subst.
+          edestruct (IHb3 sc ext) as [IHl IHr];
+            try exact Henv; try exact Hw; try exact Et; try eassumption; try tauto.
+          split; intros Hnil; simpl.
+          * rewrite (eval_hoist _ cenv ext env y z d (dcoll l) b1) by tauto; rewrite Ew; simpl.
+            destruct c; [reflexivity|exact (IHl Hnil)].
+          * rewrite Ew; simpl.
+            destruct c; [reflexivity|exact (IHr Hnil)].
       - (* either *)
         simpl in H, Hf, Hb; rewrite !in_app_iff in *.
         unfold nnrc_type in Ht; simpl in Ht; inversion Ht; subst.
@@ -689,6 +722,21 @@ Section NNRCEmptyLookup.
     (* a single lookup *)
     Example tfor_empty_lookup_single :
       let e := orders (rows (lookup "n_nationkey" (NNRCGetConstant "nation") (NNRCVar "s"))) in
+      tfor_empty_lookup_fun e = e.
+    Proof. vm_compute; reflexivity. Qed.
+
+    (* below a test that stays, since its chain uses the variable of the loop:
+       the second chain is tested in front of the loop *)
+    Example tfor_empty_lookup_below_test :
+      let test e := empty_lookup_guard "tlk$0" (nation "o") e in
+      tfor_empty_lookup_fun (orders (test (rows (nation "s"))))
+      = empty_lookup_guard "tlk$1" (nation "s") (orders (test (rows (NNRCVar "tlk$1")))).
+    Proof. vm_compute; reflexivity. Qed.
+
+    (* the chain below such a test uses the variable that the test binds: it
+       stays where it is *)
+    Example tfor_empty_lookup_below_test_bound :
+      let e := orders (empty_lookup_guard "tlk$0" (nation "o") (rows (nation "tlk$0"))) in
       tfor_empty_lookup_fun e = e.
     Proof. vm_compute; reflexivity. Qed.
 
