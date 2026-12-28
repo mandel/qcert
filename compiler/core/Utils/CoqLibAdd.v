@@ -799,21 +799,51 @@ Section CoqLibAdd.
   Section Cost.
 
     Context {A:Type}.
+
+    (** [iter_cost_next cost p p'] is [Some p'] when [p'] costs strictly
+        less than [p].  It is a function of its own so that [iter_cost]
+        names the result of the optimizer once: with a [let], the
+        extracted code computed [optim p] twice in every round that
+        lowers the cost. *)
+    Definition iter_cost_next (cost: A -> nat) (p p': A) : option A :=
+      if lt_dec (cost p') (cost p) then Some p' else None.
+
+    Lemma iter_cost_next_some (cost: A -> nat) (p p' q: A) :
+      iter_cost_next cost p p' = Some q -> q = p' /\ cost p' < cost p.
+    Proof.
+      unfold iter_cost_next; intros H.
+      destruct (lt_dec (cost p') (cost p)); inversion H; subst; auto.
+    Qed.
+
     Function iter_cost (optim: A -> A) (cost: A -> nat) (p: A) { measure cost p } :=
+      match iter_cost_next cost p (optim p) with
+      | Some p' => iter_cost optim cost p'
+      | None => p
+      end.
+    Proof.
+      intros optim cost p p' Hnext.
+      destruct (iter_cost_next_some _ _ _ _ Hnext) as [? ?]; subst; trivial.
+    Defined.
+
+    (** The function is the one it was: this is its former definition. *)
+    Lemma iter_cost_unfold (optim: A -> A) (cost: A -> nat) (p: A) :
+      iter_cost optim cost p =
       let p' := optim p in
       if lt_dec (cost p') (cost p)
       then iter_cost optim cost p'
       else p.
     Proof.
-      intros optim cost p Hcmp; trivial.
-    Defined.
+      rewrite iter_cost_equation; unfold iter_cost_next; simpl.
+      destruct (lt_dec (cost (optim p)) (cost p)); reflexivity.
+    Qed.
 
     Lemma iter_cost_trans (R:relation A) {pre:PreOrder R} f
           (pf:forall x, R x (f x)) (cost:A->nat) a :
       R a (iter_cost f cost a).
     Proof.
       apply iter_cost_ind; intros.
-      - etransitivity; eauto.
+      - destruct (iter_cost_next_some _ _ _ _ e) as [? ?]; subst.
+        etransitivity; eauto.
       - reflexivity.
     Qed.
 
